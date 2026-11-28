@@ -1123,7 +1123,8 @@ function applyPlayerSurfaceMode(next,{persist=true}={}){
  app.dataset.playerSurfaceMode=mode;
  $('#ipod-device').hidden=mode!=='ipod';
  $('#stem-player-device').hidden=mode!=='stem';
- if(mode==='stem'){initializeStemSurface();scheduleLocalStem()}
+ if(mode==='stem')initializeStemSurface();
+ scheduleLocalStem();
  refreshStemSurface();
  if(mode==='ipod')void ensureIPodHardware().catch(()=>{/* CSS shell and native buttons remain usable offline. */});
  else if(ipodHardwarePromise)void ipodHardwarePromise.then(studio=>studio.close()).catch(()=>{});
@@ -4229,7 +4230,7 @@ audio.addEventListener('stalled',()=>{
  tdr.mark(playbackSelection,'stalled');
  playbackContinuity.transportEvent('stalled');visual.prioritizeAudio('stalled');
  updateBufferingCue();
-});audio.addEventListener('playing',()=>{if(!state.current||state.userPaused||audio.paused||audio.ended)return;tdr.playing(playbackSelection,{position:audio.currentTime||0,route:audioSourceCategory(audio.currentSrc||audio.src)});refreshTdrPanel();hideOptionalOfficialSource();coverCharge.hide();if(pendingArtworkTasks.length)setTimeout(flushPendingArtwork,250);rebufferWatch=null;engine.setTransportPaused(false);sourceRouter.cancel();playbackStallGuard.clear();state.playing=true;updatePlayer();if(stems.ready)void stems.play().then(ok=>{refreshStemSurface();if(!ok&&state.current&&state.playing&&!stems.ready){state.stemStatus='Uma fonte falhou; áudio original restaurado.';if(isModuleOpen('controls'))renderModule('controls')}});engine.restoreSpeed();state.audioState='playing';scheduleLocalStem();reportAudioStatus('');lyricTransportSync.start();if(state.current&&lastRecordedSelection!==playbackSelection){listeningMemory.record('play',state.current);lastRecordedSelection=playbackSelection;}if(playbackStartedAt){
+});audio.addEventListener('playing',()=>{if(!state.current||state.userPaused||audio.paused||audio.ended)return;tdr.playing(playbackSelection,{position:audio.currentTime||0,route:audioSourceCategory(audio.currentSrc||audio.src)});refreshTdrPanel();hideOptionalOfficialSource();coverCharge.hide();if(pendingArtworkTasks.length)setTimeout(flushPendingArtwork,250);rebufferWatch=null;engine.setTransportPaused(false);sourceRouter.cancel();playbackStallGuard.clear();state.playing=true;updatePlayer();if(stems.ready)void stems.play().then(ok=>{refreshStemSurface();if(!ok&&state.current&&state.playing&&!stems.ready){state.stemStatus='Uma fonte falhou; áudio original restaurado.';if(isModuleOpen('controls'))renderModule('controls')}});engine.restoreSpeed();state.audioState='playing';reportAudioStatus('');lyricTransportSync.start();scheduleLocalStem();if(state.current&&lastRecordedSelection!==playbackSelection){listeningMemory.record('play',state.current);lastRecordedSelection=playbackSelection;}if(playbackStartedAt){
   const ms=Math.round(performance.now()-playbackStartedAt);
   const origin=audio.currentSrc.startsWith('blob:')?'offline':audio.currentSrc.includes('/fast-audio/')?'fast-edge':audio.currentSrc.includes('/audius-audio/')?'audius':audio.currentSrc.includes('/jamendo-audio/')?'jamendo':'render';
   console.debug('GNARLY startup ms',ms,'origin',origin);
