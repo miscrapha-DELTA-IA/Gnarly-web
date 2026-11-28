@@ -126,6 +126,7 @@ test('only one stable DSP graph and one original media source, no rebuild during
   assert.equal(engine.limiter.release.value,.08);
   assert.equal(engine.eqOutput.connected.includes(engine.hall.input),false,
    'hall send is bypassed when reverb is off');
+  assert.ok(engine.mediaSource.connected.includes(engine.sourceAnalyser));
   assert.equal(engine.hall.voices.length,4);
   const hall=engine.hall;
   engine.setBass(12);
