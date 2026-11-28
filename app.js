@@ -52,6 +52,7 @@ import {transcribeMidiFile,PITCH_FILE_LIMIT} from './lib/audio-midi-transcriber.
 import {validateNotes,harmonySummary,notesToMidi} from './lib/music-note-intelligence.js';
 import {renderAppInstallGuide,installModeFromBrowser,installPlatform} from './lib/app-install.js';
 import {demucsStatus,prepareDemucsAudio,separateWithBestModel} from './lib/demucs-cloud.js';
+import {guardianFolderStatus,separateWithLocalGuardian} from './lib/guardian-local-splitter.js';
 import {renderMusicPanel,mixerValue} from './ui/music-panel.js';
 import {createDisplayStore,renderDisplayPanel} from './ui/display-panel.js';
 import {deviceLayout,themeAccent,attachEyeGestures,OFFICIAL_SUPPORT_URL} from './lib/responsive-shell.js';
@@ -1034,6 +1035,60 @@ function openPlayerSurfaceMenu(){
  menu.querySelector('[aria-checked="true"]')?.focus();
 }
 let stemSurface=null;
+let localStemFolder=null,localStemAttempt=-1,localStemTimer=null;
+function scheduleLocalStem(){
+ clearTimeout(localStemTimer);
+ if(!localStemFolder||state.playerSurfaceMode!=='stem')return;
+ localStemTimer=setTimeout(()=>{void startLocalStemIfReady()},1500);
+}
+async function chooseLocalStemFolder(){
+ if(typeof window.showDirectoryPicker!=='function'){
+  toast('Guardian por pasta exige Chrome ou Edge no computador.');return;
+ }
+ if(!confirm('Ativar separação automática nesta sessão para arquivos locais ou offline que você tem autorização para processar? Escolha apenas a pasta privada dedicada ao Guardian Stems. O áudio não será enviado à nuvem.'))return;
+ try{
+  const folder=await window.showDirectoryPicker({mode:'readwrite'});
+  await guardianFolderStatus(folder);
+  localStemFolder=folder;localStemAttempt=-1;
+  toast('Guardian local conectado nesta sessão.');scheduleLocalStem();
+ }catch(e){if(e.name!=='AbortError')toast(e.message||'Guardian local indisponível.')}
+}
+async function startLocalStemIfReady(){
+ if(!localStemFolder||state.playerSurfaceMode!=='stem'||!state.current||!state.playing||
+    state.audioState!=='playing'||state.demucsBusy||stems.ready||localStemAttempt===playbackSelection)return;
+ const current=state.current,selection=playbackSelection,root=localStemFolder;
+ const source=offlineAudio(current.id);
+ // Only the exact already-present blob, never re-extract or download remote audio.
+ if(!source||!source.startsWith('blob:')||audio.currentSrc!==source)return;
+ const seconds=audio.duration;
+ if(!Number.isFinite(seconds)||seconds<=0||seconds>300)return;
+ localStemAttempt=selection;
+ const ac=new AbortController();state.demucsAbort=ac;state.demucsBusy=true;
+ const active=()=>state.current===current&&playbackSelection===selection&&state.demucsAbort===ac&&!ac.signal.aborted&&state.audioState!=='official';
+ const update=message=>{if(!active())return;state.stemStatus=message;refreshStemSurface();if(isModuleOpen('controls')&&state.musicTab==='stems')renderModule('controls')};
+ try{
+  update('Guardian local · preparando quatro fontes…');
+  const res=await fetch(source,{signal:ac.signal});
+  if(!res.ok)throw Error('Cópia offline indisponível.');
+  const blob=await res.blob();
+  if(!active())return;
+  const result=await separateWithLocalGuardian({root,blob,seconds,signal:ac.signal,onStatus:update});
+  if(!active())return;
+  update('Conectando quatro fontes verificadas…');
+  const loaded=await stems.load(result.files);
+  if(!active())return;
+  if(!loaded)throw Error('Não foi possível iniciar as quatro fontes.');
+  state.stemModel=result.model;
+  update('Guardian · '+result.model+' · quatro fontes reais.');
+ }catch(e){if(active())update((e.message||'Guardian indisponível.')+' Áudio original preservado.')}
+ finally{
+  if(state.demucsAbort===ac){
+   state.demucsBusy=false;state.demucsAbort=null;refreshStemSurface();
+   if(isModuleOpen('controls'))renderModule('controls');
+  }
+ }
+}
+
 function refreshStemSurface(){stemSurface?.sync()}
 function initializeStemSurface(){
  if(stemSurface)return;
@@ -1068,7 +1123,7 @@ function applyPlayerSurfaceMode(next,{persist=true}={}){
  app.dataset.playerSurfaceMode=mode;
  $('#ipod-device').hidden=mode!=='ipod';
  $('#stem-player-device').hidden=mode!=='stem';
- if(mode==='stem')initializeStemSurface();
+ if(mode==='stem'){initializeStemSurface();scheduleLocalStem()}
  refreshStemSurface();
  if(mode==='ipod')void ensureIPodHardware().catch(()=>{/* CSS shell and native buttons remain usable offline. */});
  else if(ipodHardwarePromise)void ipodHardwarePromise.then(studio=>studio.close()).catch(()=>{});
@@ -1589,7 +1644,7 @@ function selectTrack(track,autoplay=true,{fromQueue=false,fromHistory=false,tdrH
  lyricWorkshop.clear();
  rebufferWatch=null;midstreamRescueSelection=-1;
  audioDelivery.select(track);recoveryOperation=null;state.userPaused=false;
- state.demucsAbort?.abort();metadataAbort?.abort();invalidateMidiAnalysis();lyricsAIController?.abort();state.lyricsAIWorking=false;pads.resetSong();stems.clear();state.stemModel='';state.stemStatus='Escolha quatro Stems ou solicite separação automática.';
+ state.demucsAbort?.abort();state.demucsAbort=null;state.demucsBusy=false;clearTimeout(localStemTimer);metadataAbort?.abort();invalidateMidiAnalysis();lyricsAIController?.abort();state.lyricsAIWorking=false;pads.resetSong();stems.clear();state.stemModel='';state.stemStatus='Áudio original · Guardian automático para cópias locais, quando conectado.';
  closeYouTubePlayer();audio.pause();state.playing=false;state.current=track;
  karaokeStage.resetForTrack();
  state.lyricStyle=lyricFonts.selected(track).style;applyLyricStyle(app,state.lyricStyle);void loadLyricTypeface(designFont(state.lyricStyle));
@@ -2486,7 +2541,7 @@ function openYouTubePlayer(track){
  const dialog=$('#youtube-player-dialog'),frame=$('#youtube-player-frame');
  officialTrackId=track.id;
  hideOptionalOfficialSource();coverCharge.hide();audio.pause();stems.pause();state.playing=false;
- state.audioState='official';state.playbackError='';state.userPaused=false;
+ state.demucsAbort?.abort();stems.clear();state.audioState='official';state.playbackError='';state.userPaused=false;
  reportAudioStatus('');
  $('#youtube-player-title').textContent=track.title||'Reprodução oficial';
  $('#youtube-player-link').href=watch;
@@ -2790,7 +2845,7 @@ async function startDemucs(){
  if(stems.ready){toast('Stems já carregados. Desative-os para separar novamente.');return;}
  if(!state.current){toast('Escolha uma música para separar.');return;}
  const ac=new AbortController();state.demucsAbort=ac;state.demucsBusy=true;
- const current=state.current, update=s=>{if(state.current!==current)return;state.stemStatus=s;refreshStemSurface();if(isModuleOpen('controls')&&state.musicTab==='stems')renderModule('controls')};
+ const current=state.current, update=s=>{if(state.current!==current||state.demucsAbort!==ac||ac.signal.aborted)return;state.stemStatus=s;refreshStemSurface();if(isModuleOpen('controls')&&state.musicTab==='stems')renderModule('controls')};
  try{
   update('Verificando modelo e cota GPU…');
   const status=await demucsStatus();
@@ -2800,13 +2855,13 @@ async function startDemucs(){
   const source=await prepareDemucsAudio(current,audio,{signal:ac.signal});
   if(state.current!==current)throw Error('Faixa trocada; separação cancelada.');
   const result=await separateWithBestModel({...source,status,signal:ac.signal,onStatus:update});
-  if(state.current!==current)throw Error('Faixa trocada; resultado descartado.');
+  if(state.current!==current||ac.signal.aborted||state.demucsAbort!==ac)throw Error('Faixa trocada; resultado descartado.');
   update('Conectando 4 fontes ao mixer…');
   const loaded=await stems.load(result.files);if(state.current!==current||ac.signal.aborted)return;if(!loaded)throw Error('Não foi possível iniciar as quatro fontes. Áudio original preservado.');state.stemModel=result.model;
   update(result.model+' pronto · Voz, Bateria, Baixo e Outros independentes.');
   toast('Stems '+result.model+' prontos.');
  }catch(e){update(e?.name==='AbortError'?'A solicitação foi cancelada (a GPU pode continuar processando na fila).':e.message||'Não foi possível separar esta música.');}
- finally{state.demucsBusy=false;state.demucsAbort=null;refreshStemSurface();if(isModuleOpen('controls'))renderModule('controls')}
+ finally{if(state.demucsAbort===ac){state.demucsBusy=false;state.demucsAbort=null;refreshStemSurface();if(isModuleOpen('controls'))renderModule('controls')}}
 }
 
 function setSmartMode(mode){
@@ -3237,7 +3292,7 @@ function handleCommand(command){switch(command){
   document.body.append(link);link.click();link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),2500);break;
  }
- case 'import':$('#audio-import').click();break;case 'load-lrc':$('#lrc-import').click();break;case 'retry-lyrics':if(state.current)void loadAutoLyrics(state.current);break;case 'lyrics-ai':if(state.current&&!state.lyricsAIWorking)$('#lyrics-ai-import').click();break;case 'load-background':$('#background-import').click();break;case 'use-photo':if(state.backgroundURL){state.backgroundMode='custom';setSetting('backgroundMode','custom');applyBackground();renderActiveSurfaces()}break;case 'adjust-photo':state.photoAdjust=true;renderActiveSurfaces();break;case 'done-photo':state.photoAdjust=false;renderActiveSurfaces();break;case 'show-visual':state.backgroundMode='visual';setSetting('backgroundMode','visual');applyBackground();closeSheet();break;case 'show-cover':if(!state.current?.artwork){toast('Selecione uma música com capa primeiro.');break}state.backgroundMode='cover';setSetting('backgroundMode','cover');applyBackground();closeSheet();break;case 'remove-background':if(state.backgroundURL)URL.revokeObjectURL(state.backgroundURL);state.backgroundURL=null;state.photoAdjust=false;state.backgroundMode='visual';setSetting('backgroundMode','visual');applyBackground();toast('Tema animado restaurado');break;case 'clear-queue':clearNextDiscoveryStatus();state.queue.length=0;navigationRevision++;nextDiscovery=null;invalidateSmartFill();queueAudioWarmup.cancel();updatePlayer();renderActiveSurfaces();break;case 'play-youtube':if(state.current?.source==='youtube')openYouTubePlayer(state.current);break;case 'reset-audio':state.speed=1;state.reverb=0;state.bass=0;state.pitch=true;state.preset='ORIGINAL';commitSpeedMix();engine.setBass(0);engine.setReverb(0);for(const p of ['speed','bass','reverb','pitch','preset'])setSetting(p,p==='pitch'?'yes':p==='preset'?'ORIGINAL':p==='speed'?1:0);renderActiveSurfaces();break;case 'go-theme':openSheet('theme');break;case 'go-experience':openSheet('experience');break;case 'go-reaction':openSheet('reaction');break;case 'go-lyric-style':openSheet('lyric-style');break;case 'restore-theme':state.theme=restoredThemeAfterGnarly(state.previousTheme);setSetting('theme',state.theme);updateBadges();renderActiveSurfaces();break;case 'reset-theme-only':state.theme='ACID';setSetting('theme',state.theme);updateBadges();renderActiveSurfaces();break;case 'reset-experience-only':state.experience='original';setSetting('experience',state.experience);updateBadges();renderActiveSurfaces();break;case 'reset-reaction-only':state.reaction='FLUIDO';setSetting('reaction',state.reaction);updateBadges();renderActiveSurfaces();break;case 'reset-visual':state.theme='ACID';state.experience='original';state.reaction='FLUIDO';state.materialLayer='none';for(const k of ['theme','experience','reaction','materialLayer'])setSetting(k,state[k]);updateBadges();renderActiveSurfaces();break;case 'open-stem-player':closeSheet();applyPlayerSurfaceMode('stem');break;case 'go-stems':state.musicTab='stems';openSheet('controls');void refreshCloudStemAvailability();break;case 'go-speed-pitch':state.musicTab='speedPitch';openSheet('controls');break;case 'auto-demucs':void startDemucs();break;case 'cancel-stems':state.demucsAbort?.abort();state.stemStatus='Cancelamento solicitado; o provedor pode continuar consumindo a cota.';renderActiveSurfaces();break;case 'load-stems':if(!state.current){toast('Selecione uma música antes de importar Stems.');break}$('#stems-import').click();break;case 'reset-stems':stems.applyPreset('original');renderActiveSurfaces();break;case 'clear-stems':stems.clear();state.stemModel='';state.stemStatus='Mixer desativado. Voltamos ao áudio original.';renderActiveSurfaces();break;case 'go-controls':state.musicTab='speedPitch';openSheet('controls');break;case 'go-performance':openSheet('performance');break;case 'go-library':openSheet('library');break;case 'download-current':if(state.current)void downloadOfflineTrack(state.current);else toast('Selecione uma faixa antes de baixar');break;case 'go-playlists':openSheet('playlists');break;case 'go-favorites':openSheet('favorites');break;case 'go-queue':openSheet('queue');break;case 'karaoke-mic':void karaokeStage.toggleMic();break;case 'karaoke-expand':karaokeStage.open($('#karaoke-expand-button'));closeSheet();break;case 'karaoke-record':void toggleMicRecording();break;case 'karaoke-share-score':void shareKaraokeScore();break;case 'go-karaoke':openSheet('karaoke');karaokeStage.updateScore();break;case 'go-display':openSheet('display');break;
+ case 'import':$('#audio-import').click();break;case 'load-lrc':$('#lrc-import').click();break;case 'retry-lyrics':if(state.current)void loadAutoLyrics(state.current);break;case 'lyrics-ai':if(state.current&&!state.lyricsAIWorking)$('#lyrics-ai-import').click();break;case 'load-background':$('#background-import').click();break;case 'use-photo':if(state.backgroundURL){state.backgroundMode='custom';setSetting('backgroundMode','custom');applyBackground();renderActiveSurfaces()}break;case 'adjust-photo':state.photoAdjust=true;renderActiveSurfaces();break;case 'done-photo':state.photoAdjust=false;renderActiveSurfaces();break;case 'show-visual':state.backgroundMode='visual';setSetting('backgroundMode','visual');applyBackground();closeSheet();break;case 'show-cover':if(!state.current?.artwork){toast('Selecione uma música com capa primeiro.');break}state.backgroundMode='cover';setSetting('backgroundMode','cover');applyBackground();closeSheet();break;case 'remove-background':if(state.backgroundURL)URL.revokeObjectURL(state.backgroundURL);state.backgroundURL=null;state.photoAdjust=false;state.backgroundMode='visual';setSetting('backgroundMode','visual');applyBackground();toast('Tema animado restaurado');break;case 'clear-queue':clearNextDiscoveryStatus();state.queue.length=0;navigationRevision++;nextDiscovery=null;invalidateSmartFill();queueAudioWarmup.cancel();updatePlayer();renderActiveSurfaces();break;case 'play-youtube':if(state.current?.source==='youtube')openYouTubePlayer(state.current);break;case 'reset-audio':state.speed=1;state.reverb=0;state.bass=0;state.pitch=true;state.preset='ORIGINAL';commitSpeedMix();engine.setBass(0);engine.setReverb(0);for(const p of ['speed','bass','reverb','pitch','preset'])setSetting(p,p==='pitch'?'yes':p==='preset'?'ORIGINAL':p==='speed'?1:0);renderActiveSurfaces();break;case 'go-theme':openSheet('theme');break;case 'go-experience':openSheet('experience');break;case 'go-reaction':openSheet('reaction');break;case 'go-lyric-style':openSheet('lyric-style');break;case 'restore-theme':state.theme=restoredThemeAfterGnarly(state.previousTheme);setSetting('theme',state.theme);updateBadges();renderActiveSurfaces();break;case 'reset-theme-only':state.theme='ACID';setSetting('theme',state.theme);updateBadges();renderActiveSurfaces();break;case 'reset-experience-only':state.experience='original';setSetting('experience',state.experience);updateBadges();renderActiveSurfaces();break;case 'reset-reaction-only':state.reaction='FLUIDO';setSetting('reaction',state.reaction);updateBadges();renderActiveSurfaces();break;case 'reset-visual':state.theme='ACID';state.experience='original';state.reaction='FLUIDO';state.materialLayer='none';for(const k of ['theme','experience','reaction','materialLayer'])setSetting(k,state[k]);updateBadges();renderActiveSurfaces();break;case 'open-stem-player':closeSheet();applyPlayerSurfaceMode('stem');break;case 'go-stems':state.musicTab='stems';openSheet('controls');void refreshCloudStemAvailability();break;case 'go-speed-pitch':state.musicTab='speedPitch';openSheet('controls');break;case 'connect-local-stems':void chooseLocalStemFolder();break;case 'auto-demucs':void startDemucs();break;case 'cancel-stems':state.demucsAbort?.abort();stems.clear();state.stemStatus='Cancelamento solicitado. O processamento já iniciado pode terminar no motor.';renderActiveSurfaces();break;case 'load-stems':if(!state.current){toast('Selecione uma música antes de importar Stems.');break}$('#stems-import').click();break;case 'reset-stems':stems.applyPreset('original');renderActiveSurfaces();break;case 'clear-stems':state.demucsAbort?.abort();localStemAttempt=playbackSelection;stems.clear();state.stemModel='';state.stemStatus='Mixer desativado. Voltamos ao áudio original.';renderActiveSurfaces();break;case 'go-controls':state.musicTab='speedPitch';openSheet('controls');break;case 'go-performance':openSheet('performance');break;case 'go-library':openSheet('library');break;case 'download-current':if(state.current)void downloadOfflineTrack(state.current);else toast('Selecione uma faixa antes de baixar');break;case 'go-playlists':openSheet('playlists');break;case 'go-favorites':openSheet('favorites');break;case 'go-queue':openSheet('queue');break;case 'karaoke-mic':void karaokeStage.toggleMic();break;case 'karaoke-expand':karaokeStage.open($('#karaoke-expand-button'));closeSheet();break;case 'karaoke-record':void toggleMicRecording();break;case 'karaoke-share-score':void shareKaraokeScore();break;case 'go-karaoke':openSheet('karaoke');karaokeStage.updateScore();break;case 'go-display':openSheet('display');break;
  case 'cover-presentation-auto':case 'cover-presentation-editorial':case 'cover-presentation-fill':{
   const chosen=command.slice('cover-presentation-'.length);
   if(!WALLPAPER_MODES.includes(chosen))break;
@@ -4174,7 +4229,7 @@ audio.addEventListener('stalled',()=>{
  tdr.mark(playbackSelection,'stalled');
  playbackContinuity.transportEvent('stalled');visual.prioritizeAudio('stalled');
  updateBufferingCue();
-});audio.addEventListener('playing',()=>{if(!state.current||state.userPaused||audio.paused||audio.ended)return;tdr.playing(playbackSelection,{position:audio.currentTime||0,route:audioSourceCategory(audio.currentSrc||audio.src)});refreshTdrPanel();hideOptionalOfficialSource();coverCharge.hide();if(pendingArtworkTasks.length)setTimeout(flushPendingArtwork,250);rebufferWatch=null;engine.setTransportPaused(false);sourceRouter.cancel();playbackStallGuard.clear();state.playing=true;updatePlayer();if(stems.ready)void stems.play().then(ok=>{refreshStemSurface();if(!ok&&state.current&&state.playing&&!stems.ready){state.stemStatus='Uma fonte falhou; áudio original restaurado.';if(isModuleOpen('controls'))renderModule('controls')}});engine.restoreSpeed();state.audioState='playing';reportAudioStatus('');lyricTransportSync.start();if(state.current&&lastRecordedSelection!==playbackSelection){listeningMemory.record('play',state.current);lastRecordedSelection=playbackSelection;}if(playbackStartedAt){
+});audio.addEventListener('playing',()=>{if(!state.current||state.userPaused||audio.paused||audio.ended)return;tdr.playing(playbackSelection,{position:audio.currentTime||0,route:audioSourceCategory(audio.currentSrc||audio.src)});refreshTdrPanel();hideOptionalOfficialSource();coverCharge.hide();if(pendingArtworkTasks.length)setTimeout(flushPendingArtwork,250);rebufferWatch=null;engine.setTransportPaused(false);sourceRouter.cancel();playbackStallGuard.clear();state.playing=true;updatePlayer();if(stems.ready)void stems.play().then(ok=>{refreshStemSurface();if(!ok&&state.current&&state.playing&&!stems.ready){state.stemStatus='Uma fonte falhou; áudio original restaurado.';if(isModuleOpen('controls'))renderModule('controls')}});engine.restoreSpeed();state.audioState='playing';scheduleLocalStem();reportAudioStatus('');lyricTransportSync.start();if(state.current&&lastRecordedSelection!==playbackSelection){listeningMemory.record('play',state.current);lastRecordedSelection=playbackSelection;}if(playbackStartedAt){
   const ms=Math.round(performance.now()-playbackStartedAt);
   const origin=audio.currentSrc.startsWith('blob:')?'offline':audio.currentSrc.includes('/fast-audio/')?'fast-edge':audio.currentSrc.includes('/audius-audio/')?'audius':audio.currentSrc.includes('/jamendo-audio/')?'jamendo':'render';
   console.debug('GNARLY startup ms',ms,'origin',origin);
