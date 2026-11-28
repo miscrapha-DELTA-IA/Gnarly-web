@@ -583,10 +583,10 @@ assert.equal(await stemPage.locator('#play-button').isVisible(),false);
 assert.equal(await stemPage.locator('#stem-setup').count(),0);
 assert.equal(await stemPage.locator('.stem-hardware .stem-customize summary svg').count(),1);
 const compact=await stemPage.locator('.stem-hardware').boundingBox();
-assert.ok(compact.width<=255,'Compact circular shell: '+compact.width);
+assert.ok(compact.width<=239,'Compact circular shell: '+compact.width);
 const card=await stemPage.locator('#player-section').boundingBox();
-assert.ok(card.width<=339,'Compact player card: '+card.width);
-assert.match(await stemPage.locator('#player-section').evaluate(el=>getComputedStyle(el).backgroundColor),/rgba\(10, 13, 16, 0\.2\)/);
+assert.ok(card.width<=319,'Compact player card: '+card.width);
+await stemPage.waitForFunction(()=>getComputedStyle(document.querySelector('#player-section')).backgroundColor==='rgba(10, 13, 16, 0.2)');
 
 assert.equal(await stemPage.locator('[data-stem-rail][aria-disabled="true"]').count(),4);
 // Import normally autoplays. Pause it before attaching the four sources.
@@ -594,7 +594,7 @@ if(!await stemPage.locator('#player-audio').evaluate(el=>el.paused))await stemPa
 await stemPage.waitForFunction(()=>document.querySelector('#player-audio').paused);
 await stemPage.locator('#player-audio').evaluate(el=>{el.currentTime=0});
 const beforeStem=await stemPage.locator('#player-audio').evaluate(el=>el.currentSrc);
-await stemPage.locator('#stems-import').setInputFiles(['vocals','drums','bass','other'].map(name=>({name:name+'.wav',mimeType:'audio/wav',buffer:wav})));
+await stemPage.locator('#stems-import').setInputFiles(['vocals','drums','bass','other'].map(name=>({name:name+'.wav',mimeType:'audio/wav',buffer:name==='other'?Buffer.concat([wav.subarray(0,44),Buffer.alloc(wav.length-44)]):wav})));
 await stemPage.waitForFunction(()=>document.querySelectorAll('[data-stem-rail][aria-disabled="false"]').length===4,{},{timeout:20000});
 const rail=stemPage.locator('[data-stem-rail="vocal"]');
 await rail.focus();await stemPage.keyboard.press('Home');
@@ -615,7 +615,9 @@ assert.equal(await stemPage.locator('#stem-player-device').evaluate(el=>el.style
 await stemPage.locator('.stem-customize summary').click();
 await stemPage.locator('#stem-center-play').click();
 await stemPage.waitForFunction(()=>!document.querySelector('#player-audio').paused,{},{timeout:10000});
+await stemPage.waitForFunction(()=>{const signal=k=>Number(document.querySelector('[data-stem-rail="'+k+'"]').style.getPropertyValue('--signal'));return signal('drums')>.15&&signal('other')===0},{},{timeout:10000});
 await stemPage.locator('#stem-center-play').click();
+await stemPage.waitForFunction(()=>!document.querySelector('#stem-player-device').hasAttribute('data-meter-active'));
 assert.equal(await stemPage.locator('#player-audio').evaluate(el=>el.paused),true);
 assert.equal(await stemPage.locator('#player-audio').evaluate(el=>el.currentSrc),beforeStem);
 await stemPage.screenshot({path:'stem-player-hardware-mobile.png',fullPage:true});

@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {mapStemFiles,classifyStemFilename,STEM_PRESETS,StemMixer} from '../lib/stem-mixer.js';
+import {mapStemFiles,classifyStemFilename,STEM_PRESETS,StemMixer,stemMeterEnvelope} from '../lib/stem-mixer.js';
 test('classify 4-source neural Demucs track filenames',()=>{
  assert.equal(classifyStemFilename('Vocals.wav'),'vocal');assert.equal(classifyStemFilename('drums.m4a'),'drums');assert.equal(classifyStemFilename('bass.wav'),'bass');assert.equal(classifyStemFilename('other.wav'),'other');
 });
@@ -59,4 +59,20 @@ test('individual gain update does not change another source or recreate the grap
  const writes=[];const mixer=new StemMixer({ctx:{currentTime:2}},{});mixer.entries.set('vocal',{gain:{gain:{setTargetAtTime:(...x)=>writes.push(x)}}});
  mixer.setLevel('vocal',.35);
  assert.deepEqual(writes,[[.35,2,.025]]);assert.equal(mixer.levels.vocal,.35);assert.equal(mixer.levels.drums,1);
+});
+
+test('stem activity measures four distinct post-fader signals, mutes immediately, resets on pause',()=>{
+ const clock={paused:false,seeking:false};
+ const mixer=new StemMixer({ctx:{state:'running'}},clock);mixer.ready=true;
+ for(const [kind,amp] of [['vocal',.3],['drums',.08],['bass',.02],['other',0]]){
+  mixer.entries.set(kind,{el:{paused:false,readyState:4},samples:new Float32Array(512),
+   analyser:{getFloatTimeDomainData(buf){for(let i=0;i<buf.length;i++)buf[i]=amp*Math.sin(i*.23)}}});
+ }
+ const a={...mixer.sampleActivity(50)};
+ assert.ok(a.vocal>a.drums&&a.drums>a.bass&&a.bass>a.other);assert.equal(a.other,0);
+ mixer.levels.vocal=0;
+ assert.equal(mixer.sampleActivity(100).vocal,0);assert.ok(mixer.activity.drums>0);
+ clock.paused=true;assert.deepEqual(Object.values(mixer.sampleActivity(150)),[0,0,0,0]);
+ const silence=new Float32Array(512);assert.ok(stemMeterEnvelope(silence,.8,50)<.8);
+ assert.ok(stemMeterEnvelope(silence,.8,50)>0);
 });

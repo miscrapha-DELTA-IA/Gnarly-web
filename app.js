@@ -1041,6 +1041,7 @@ function initializeStemSurface(){
  stemSurface=createStemPlayer(root,{
   getState:()=>({ready:stems.ready,levels:stems.levels,playing:state.playing,preparing:isAwaitingInitialAudio(),busy:state.demucsBusy,official:state.audioState==='official'}),
   onPlay:toggleFirstPlay,
+  sampleActivity:()=>stems.sampleActivity(),
   onLevel:(kind,value)=>{
    if(!stems.ready||state.audioState==='official')return;
    stems.setLevel(kind,value);
@@ -2677,7 +2678,7 @@ function applyPanelVisibility(){
  $('#brand-line').hidden=!visible('header')&&!visible('search');
  $('#brand-line').classList.toggle('search-only',!visible('header')&&visible('search'));
  applyResponsiveLayout();syncEyeBar();
- $('#player-section').hidden=!visible('player');
+ $('#player-section').hidden=!visible('player');refreshStemSurface();
  $('#omnibox-shell').hidden=!visible('search');
  $('#share-button').hidden=!visible('export');
  for(const id of ['theme-button','experience-button','lyric-style-button','background-button','music-toggle-button','record-button'])$('#'+id).hidden=!visible('header');
