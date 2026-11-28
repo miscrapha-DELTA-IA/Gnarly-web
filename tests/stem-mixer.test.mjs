@@ -41,3 +41,22 @@ test('small asynchronous media clock jitter never causes repetitive stem seeks',
  for(const el of elements)assert.equal(el.counts.seeks,1,'paused stems cannot be resynchronized');
 });
 
+
+test('a cleared pending load cannot resurrect stems on another song',async()=>{
+ let resume;const engine={resume:()=>new Promise(r=>{resume=r}),setOriginalGain(){}};
+ const mixer=new StemMixer(engine,{paused:true});
+ const loading=mixer.load(['vocals','drums','bass','other'].map(name=>({name:name+'.wav'})));
+ mixer.clear();resume();assert.equal(await loading,false);assert.equal(mixer.ready,false);assert.equal(mixer.entries.size,0);
+});
+test('partial play rejection restores original audio rather than keeping a partial mix',async()=>{
+ const levels=[];const clock={paused:false,currentTime:0};const mixer=new StemMixer({setOriginalGain:v=>levels.push(v)},clock);
+ mixer.ready=true;const fileURL=URL.createObjectURL(new Blob(['audio']));
+ for(const k of ['vocal','drums','bass','other'])mixer.entries.set(k,{el:{readyState:1,duration:4,play:()=>k==='bass'?Promise.reject(Error('decode')):Promise.resolve(),pause(){},removeAttribute(){},load(){}},source:{disconnect(){}},gain:{disconnect(){}},url:fileURL});
+ assert.equal(await mixer.play(),false);assert.equal(mixer.ready,false);assert.equal(mixer.entries.size,0);assert.equal(levels.at(-1),1);
+});
+
+test('individual gain update does not change another source or recreate the graph',()=>{
+ const writes=[];const mixer=new StemMixer({ctx:{currentTime:2}},{});mixer.entries.set('vocal',{gain:{gain:{setTargetAtTime:(...x)=>writes.push(x)}}});
+ mixer.setLevel('vocal',.35);
+ assert.deepEqual(writes,[[.35,2,.025]]);assert.equal(mixer.levels.vocal,.35);assert.equal(mixer.levels.drums,1);
+});

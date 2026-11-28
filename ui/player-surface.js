@@ -1,17 +1,18 @@
 /** Stage 72 — card-only player surfaces; independent of global themes and backgrounds. */
-export const PLAYER_SURFACE_MODES=Object.freeze(['turbulent','frosted','sharp','moving','ipod']);
+export const PLAYER_SURFACE_MODES=Object.freeze(['turbulent','frosted','sharp','moving','ipod','stem']);
 const OPTIONS=Object.freeze([
   ['frosted','Fosco','◌'],
   ['sharp','Nítido','▧'],
   ['moving','Em movimento','↔'],
   ['turbulent','Turbulent Displacement','◈'],
-  ['ipod','iPod · GNARLY','♫']
+  ['ipod','iPod · GNARLY','♫'],
+  ['stem','Stem Player','✣']
 ]);
 export function normalizePlayerSurfaceMode(value){
   return PLAYER_SURFACE_MODES.includes(value)?value:'turbulent';
 }
 export function playerSurfaceShortLabel(value){
-  return {turbulent:'TURBULENT',frosted:'FOSCO',sharp:'NÍTIDO',moving:'MOVIMENTO',ipod:'iPOD'}[normalizePlayerSurfaceMode(value)];
+  return {turbulent:'TURBULENT',frosted:'FOSCO',sharp:'NÍTIDO',moving:'MOVIMENTO',ipod:'iPOD',stem:'STEM'}[normalizePlayerSurfaceMode(value)];
 }
 export function renderPlayerSurfaceMenu(selected,{skinInstalled=false,upstreamLimited=false}={}){
   const mode=normalizePlayerSurfaceMode(selected);

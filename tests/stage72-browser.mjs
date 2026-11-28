@@ -371,7 +371,7 @@ assert.equal(await page.locator('#module-controls-body').isVisible(),true,
 assert.ok(await page.locator('#module-controls-body [data-preset="NIGHTCORE"]').count()>0);
 await page.locator('#module-controls-body [data-preset="NIGHTCORE"]').click();
 await page.locator('#module-controls-body [data-command="go-stems"]').click();
-assert.ok(await page.locator('#module-controls-body [data-stem-level="vocal"]').count()>0);
+assert.ok(await page.locator('#module-controls-body [data-command="open-stem-player"]').count()>0);
 await page.locator('#module-controls-body [data-command="go-speed-pitch"]').click();
 assert.ok(await page.locator('#module-controls-body #speed').count()>0);
 await page.locator('#module-controls-body [data-reaction="REATIVO"]').click();
@@ -569,6 +569,54 @@ assert.ok(flashed,'Real audio pad should flash synchronously on pointerdown');
 await djPage.screenshot({path:'stage79-dj-mobile.png',fullPage:true});
 assert.deepEqual(djErrors,[],'DJ must not crash Web Audio or GPU');
 await djPage.close();
+
+// Stem Player: exercise the real four-file mixer with synthetic PCM, no GPU or network.
+const stemPage=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+const stemErrors=[];stemPage.on('pageerror',err=>stemErrors.push(err.message));
+await stemPage.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
+await stemPage.locator('#audio-import').setInputFiles({name:'GNARLY - Stem Test.wav',mimeType:'audio/wav',buffer:wav});
+await stemPage.waitForFunction(()=>Number.isFinite(document.querySelector('#player-audio').duration)&&document.querySelector('#player-audio').duration>0);
+await stemPage.locator('#player-surface-button').click();
+await stemPage.locator('[data-player-surface="stem"]').click();
+assert.equal(await stemPage.locator('#stem-player-device').isVisible(),true);
+assert.equal(await stemPage.locator('#play-button').isVisible(),false);
+assert.equal(await stemPage.locator('[data-stem-rail][aria-disabled="true"]').count(),4);
+// Import normally autoplays. Pause it before attaching the four sources.
+if(!await stemPage.locator('#player-audio').evaluate(el=>el.paused))await stemPage.locator('#stem-center-play').click();
+await stemPage.waitForFunction(()=>document.querySelector('#player-audio').paused);
+await stemPage.locator('#player-audio').evaluate(el=>{el.currentTime=0});
+const beforeStem=await stemPage.locator('#player-audio').evaluate(el=>el.currentSrc);
+await stemPage.locator('#stems-import').setInputFiles(['vocals','drums','bass','other'].map(name=>({name:name+'.wav',mimeType:'audio/wav',buffer:wav})));
+await stemPage.waitForFunction(()=>document.querySelectorAll('[data-stem-rail][aria-disabled="false"]').length===4,{},{timeout:20000});
+const rail=stemPage.locator('[data-stem-rail="vocal"]');
+await rail.focus();await stemPage.keyboard.press('Home');
+assert.equal(await rail.getAttribute('aria-valuenow'),'0');
+await stemPage.keyboard.press('End');assert.equal(await rail.getAttribute('aria-valuenow'),'100');
+const railBox=await rail.boundingBox();assert.ok(railBox);
+await stemPage.mouse.move(railBox.x+railBox.width/2,railBox.y+2);await stemPage.mouse.down();
+await stemPage.mouse.move(railBox.x+railBox.width/2,railBox.y+railBox.height*.75,{steps:8});await stemPage.mouse.up();
+const dragLevel=Number(await rail.getAttribute('aria-valuenow'));assert.ok(dragLevel>=15&&dragLevel<=35,'Drag controls real stem level: '+dragLevel);
+assert.equal(await stemPage.locator('[data-stem-rail="drums"]').getAttribute('aria-valuenow'),'100');
+await stemPage.locator('.stem-customize summary').click();
+await stemPage.locator('#stem-body-color').fill('#ce9a88');
+await stemPage.locator('#stem-led-color').fill('#ee9070');
+assert.equal(await stemPage.locator('#stem-player-device').evaluate(el=>el.style.getPropertyValue('--stem-body')),'#ce9a88');
+assert.equal(await stemPage.locator('#stem-player-device').evaluate(el=>el.style.getPropertyValue('--stem-led')),'#ee9070');
+await stemPage.locator('#stem-theme-reset').click();
+assert.equal(await stemPage.locator('#stem-player-device').evaluate(el=>el.style.getPropertyValue('--stem-body')),'');
+await stemPage.locator('.stem-customize summary').click();
+await stemPage.locator('#stem-center-play').click();
+await stemPage.waitForFunction(()=>!document.querySelector('#player-audio').paused,{},{timeout:10000});
+await stemPage.locator('#stem-center-play').click();
+assert.equal(await stemPage.locator('#player-audio').evaluate(el=>el.paused),true);
+assert.equal(await stemPage.locator('#player-audio').evaluate(el=>el.currentSrc),beforeStem);
+await stemPage.screenshot({path:'stem-player-hardware-mobile.png',fullPage:true});
+await stemPage.locator('#player-surface-button').click();await stemPage.locator('[data-player-surface="turbulent"]').click();
+assert.equal(await stemPage.locator('#stem-player-device').isVisible(),false);
+assert.equal(await stemPage.locator('#player-audio').evaluate(el=>el.currentSrc),beforeStem);
+assert.deepEqual(stemErrors,[]);await stemPage.close();
+console.log('Stem Player: real local four-source setup, accessible levels, central transport and surface switching passed');
+
 
 // Stage80: open a long real DJ drawer, then scroll BELOW the original viewport.
 // Backdrop stays viewport-fixed, not a clipped/solid-green shell wallpaper.

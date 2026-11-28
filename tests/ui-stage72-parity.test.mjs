@@ -16,7 +16,7 @@ test('Stage72 home has a preset-free player and a compact search magnifier besid
  assert.match(html,/id="record-button"/);
  assert.match(app,/if\(!state.current\)\{openSheet\('search'\)/);
 });
-test('Música owns presets and two tabs, realistic four-stem sliders and reaction',()=>{
+test('Música owns presets and two tabs, Stem Player setup and reaction',()=>{
  const state={tab:'speedPitch',speed:1.25,preset:'NIGHTCORE',pitch:false,reverb:.35,bass:3,reaction:'FLUIDO'};
  const front=renderMusicPanel(state);
  assert.match(front,/Speed &amp; Pitch/);
@@ -34,6 +34,8 @@ test('Música owns presets and two tabs, realistic four-stem sliders and reactio
  const stems=renderMusicPanel({...state,tab:'stems',stemLevels:{vocal:.6,drums:1,bass:1,other:1},stemStatus:'GPU real',stemsReady:true});
  for(const name of ['Voz','Bateria','Baixo','Outros'])assert.match(stems,new RegExp(name));
  assert.match(stems,/data-command="auto-demucs"/);
+ assert.match(stems,/data-command="open-stem-player"/);
+ assert.doesNotMatch(stems,/data-stem-level=/);
  assert.match(stems,/data-stem-preset="karaoke"/);
  assert.doesNotMatch(stems,/data-slider="speed"/);
  assert.equal(mixerValue('speed',1.25),'1.25×');

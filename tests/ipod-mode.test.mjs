@@ -39,7 +39,7 @@ test('iPod is opt-in, never replaces turbulent or visual modes',()=>{
  assert.ok(PLAYER_SURFACE_MODES.includes('ipod'));
  assert.equal(normalizePlayerSurfaceMode('ipod'),'ipod');
  assert.equal(normalizePlayerSurfaceMode('invalid'),'turbulent');
- assert.equal((renderPlayerSurfaceMenu('ipod').match(/role="menuitemradio"/g)||[]).length,5);
+ assert.equal((renderPlayerSurfaceMenu('ipod').match(/role="menuitemradio"/g)||[]).length,6);
  assert.doesNotMatch(renderPlayerSurfaceMenu('ipod'),/Importar arte do Canva|import-ipod-skin/);
  assert.doesNotMatch(renderPlayerSurfaceMenu('frosted'),/Importar arte do Canva|import-ipod-skin/);
  assert.match(renderPlayerSurfaceMenu('ipod',{skinInstalled:true}),/reset-ipod-skin/);
