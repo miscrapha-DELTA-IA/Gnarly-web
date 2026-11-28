@@ -581,6 +581,10 @@ await stemPage.locator('[data-player-surface="stem"]').click();
 assert.equal(await stemPage.locator('#stem-player-device').isVisible(),true);
 assert.equal(await stemPage.locator('#play-button').isVisible(),false);
 assert.equal(await stemPage.locator('[data-stem-rail][aria-disabled="true"]').count(),4);
+// Import normally autoplays. Pause it before attaching the four sources.
+if(!await stemPage.locator('#player-audio').evaluate(el=>el.paused))await stemPage.locator('#stem-center-play').click();
+await stemPage.waitForFunction(()=>document.querySelector('#player-audio').paused);
+await stemPage.locator('#player-audio').evaluate(el=>{el.currentTime=0});
 const beforeStem=await stemPage.locator('#player-audio').evaluate(el=>el.currentSrc);
 await stemPage.locator('#stems-import').setInputFiles(['vocals','drums','bass','other'].map(name=>({name:name+'.wav',mimeType:'audio/wav',buffer:wav})));
 await stemPage.waitForFunction(()=>document.querySelectorAll('[data-stem-rail][aria-disabled="false"]').length===4,{},{timeout:20000});
