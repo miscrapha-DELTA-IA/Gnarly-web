@@ -580,6 +580,14 @@ await stemPage.locator('#player-surface-button').click();
 await stemPage.locator('[data-player-surface="stem"]').click();
 assert.equal(await stemPage.locator('#stem-player-device').isVisible(),true);
 assert.equal(await stemPage.locator('#play-button').isVisible(),false);
+assert.equal(await stemPage.locator('#stem-setup').count(),0);
+assert.equal(await stemPage.locator('.stem-hardware .stem-customize summary svg').count(),1);
+const compact=await stemPage.locator('.stem-hardware').boundingBox();
+assert.ok(compact.width<=255,'Compact circular shell: '+compact.width);
+const card=await stemPage.locator('#player-section').boundingBox();
+assert.ok(card.width<=339,'Compact player card: '+card.width);
+assert.match(await stemPage.locator('#player-section').evaluate(el=>getComputedStyle(el).backgroundColor),/rgba\(10, 13, 16, 0\.2\)/);
+
 assert.equal(await stemPage.locator('[data-stem-rail][aria-disabled="true"]').count(),4);
 // Import normally autoplays. Pause it before attaching the four sources.
 if(!await stemPage.locator('#player-audio').evaluate(el=>el.paused))await stemPage.locator('#stem-center-play').click();

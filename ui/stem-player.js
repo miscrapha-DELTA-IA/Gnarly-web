@@ -13,11 +13,11 @@ export function normalizeStemColor(value){return /^#[0-9a-f]{6}$/i.test(value||'
 export function stemThemeBody(accent){const color=normalizeStemColor(accent);if(!color)return '#c5a99d';return '#'+[1,3,5].map((i,j)=>Math.round(parseInt(color.slice(i,i+2),16)*.34+[197,169,157][j]*.66).toString(16).padStart(2,'0')).join('')}
 export function stemPlayerMarkup(){
  const bars=STEM_KINDS.map(k=>'<div class="stem-icon stem-'+directions[k]+'" aria-hidden="true">'+svg(icons[k])+'</div><div class="stem-rail stem-'+directions[k]+'" data-stem-rail="'+k+'" role="slider" tabindex="0" aria-label="Volume de '+STEM_LABELS[k]+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-orientation="'+(['vocal','bass'].includes(k)?'vertical':'horizontal')+'" aria-disabled="true"><span class="stem-led-bed" aria-hidden="true">'+Array.from({length:5},()=>'<i></i>').join('')+'</span></div>').join('');
- return '<div class="stem-hardware"><div class="stem-disc" aria-hidden="true"></div>'+bars+'<button type="button" id="stem-center-play" class="stem-center" aria-label="Reproduzir"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button></div><div class="stem-actions"><button type="button" id="stem-setup">Preparar stems</button><details class="stem-customize"><summary aria-label="Personalizar Stem Player">✧</summary><div><label>Carcaça <input type="color" id="stem-body-color" value="#cc947f"></label><label>Barras <input type="color" id="stem-led-color" value="#ff897b"></label><button type="button" id="stem-theme-reset">Seguir tema</button></div></details></div><p id="stem-player-status" role="status" aria-live="polite"></p>';
+ return '<div class="stem-hardware"><div class="stem-disc" aria-hidden="true"></div>'+bars+'<button type="button" id="stem-center-play" class="stem-center" aria-label="Reproduzir"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button><details class="stem-customize"><summary aria-label="Personalizar Stem Player" title="Personalizar">'+svg('<path d="m14 6 5-4 3 3-4 5-8 8-4-4zM9 15c-3-1-6 1-6 4 0 1-1 2-2 3 4 0 9-1 9-5"/>')+'</summary><div><label>Carcaça <input type="color" id="stem-body-color" value="#cc947f"></label><label>Barras <input type="color" id="stem-led-color" value="#ff897b"></label><button type="button" id="stem-theme-reset">Seguir tema</button></div></details></div><p id="stem-player-status" role="status" aria-live="polite"></p>';
 }
-export function createStemPlayer(root,{getState,onLevel,onPlay,onSetup,onColor,onTheme}){
+export function createStemPlayer(root,{getState,onLevel,onPlay,onColor,onTheme}){
  root.innerHTML=stemPlayerMarkup();
- const rails=[...root.querySelectorAll('[data-stem-rail]')],center=root.querySelector('#stem-center-play'),setup=root.querySelector('#stem-setup'),status=root.querySelector('#stem-player-status');
+ const rails=[...root.querySelectorAll('[data-stem-rail]')],center=root.querySelector('#stem-center-play'),status=root.querySelector('#stem-player-status');
  let currentPointer=null;
  const enabled=()=>{const s=getState();return s.ready&&!s.official&&!s.busy};
  function sync(){
@@ -34,9 +34,7 @@ export function createStemPlayer(root,{getState,onLevel,onPlay,onSetup,onColor,o
   center.querySelector('use').setAttribute('href',playing?'#i-pause':'#i-play');
   center.setAttribute('aria-label',s.preparing?'Cancelar preparação':s.playing?'Pausar':'Reproduzir');
   center.setAttribute('aria-busy',String(!!s.preparing));
-  setup.disabled=!!s.official;
-  setup.textContent=s.ready?'Opções de stems':s.busy?'Separação em andamento':'Preparar stems';
-  const message=s.official?'Stems exigem áudio nativo.':s.busy?'Preparando quatro fontes…':s.ready?'': 'Áudio original · prepare quatro fontes para mixar.';
+  const message=s.official?'Stems exigem áudio nativo.':s.busy?'Preparando quatro fontes…':s.ready?'': 'Áudio original · stems indisponíveis.';
   if(status.textContent!==message)status.textContent=message;
  }
  const change=(rail,e)=>{if(!enabled())return;onLevel(rail.dataset.stemRail,radialStemLevel(directions[rail.dataset.stemRail],rail.getBoundingClientRect(),e.clientX,e.clientY));sync()};
@@ -53,7 +51,9 @@ export function createStemPlayer(root,{getState,onLevel,onPlay,onSetup,onColor,o
    onLevel(rail.dataset.stemRail,e.key==='Home'?0:e.key==='End'?1:clampStemLevel(level+(['ArrowUp','ArrowRight'].includes(e.key)?.05:-.05)));sync();
   });
  }
- center.addEventListener('click',onPlay);setup.addEventListener('click',onSetup);
+ center.addEventListener('click',onPlay);
+ const customize=root.querySelector('.stem-customize');
+ customize.addEventListener('keydown',e=>{if(e.key==='Escape'&&customize.open){e.preventDefault();customize.open=false;customize.querySelector('summary').focus()}});
  for(const [id,key] of [['stem-body-color','body'],['stem-led-color','led']])root.querySelector('#'+id).addEventListener('input',e=>onColor(key,e.target.value));
  root.querySelector('#stem-theme-reset').addEventListener('click',onTheme);
  return {sync,colors(body,led){

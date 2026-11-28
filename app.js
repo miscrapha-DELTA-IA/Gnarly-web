@@ -1041,7 +1041,6 @@ function initializeStemSurface(){
  stemSurface=createStemPlayer(root,{
   getState:()=>({ready:stems.ready,levels:stems.levels,playing:state.playing,preparing:isAwaitingInitialAudio(),busy:state.demucsBusy,official:state.audioState==='official'}),
   onPlay:toggleFirstPlay,
-  onSetup:()=>handleCommand('go-stems'),
   onLevel:(kind,value)=>{
    if(!stems.ready||state.audioState==='official')return;
    stems.setLevel(kind,value);
