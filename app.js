@@ -4073,9 +4073,9 @@ audio.addEventListener('play',()=>{if(state.userPaused){audio.pause();return}if(
  const canHear=possiblyInflated&&!document.hidden&&
   !!engine.mediaSource&&!engine.nativeTransport&&
   engine.ctx?.state==='running'&&engine.transportPaused===false&&
-  !audio.paused&&!audio.seeking&&!audio.muted&&audio.volume>0&&
+  !audio.paused&&!audio.seeking&&!audio.muted&&audio.volume>0&&!stems.ready&&
   audio.readyState>=2;
- const rms=canHear?silentTailMonitor.read(engine.analyser):null;
+ const rms=canHear?silentTailMonitor.read(engine.sourceAnalyser):null;
  const confirmedSilentTail=silentTailMonitor.sample({
   mediaDuration:audio.duration,catalogDuration:state.current?.duration,
   source:state.current?.source,offline:!!offlineAudio(state.current?.id),

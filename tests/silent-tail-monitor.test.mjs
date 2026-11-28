@@ -55,7 +55,7 @@ test('only credible inflated durations from a known remote song can be provision
  for(const source of ['local','preview','audius','jamendo']){
   assert.equal(mediaTimeline({...track,source}).duration,390,source);
  }
- assert.equal(mediaTimeline({...track,offline:true}).duration,390);
+ assert.equal(mediaTimeline({...track,offline:true}).duration,192);
  assert.equal(mediaTimeline({...track,mediaDuration:450}).duration,192);
  assert.equal(mediaTimeline({...track,catalogDuration:0}).duration,390);
  assert.equal(mediaTimeline({...track,catalogDuration:12}).duration,390);
@@ -81,8 +81,23 @@ test('app uses measured waveform only when a WebAudio graph already exists',()=>
  const app=readFileSync(new URL('../app.js',import.meta.url),'utf8');
  assert.match(app,/\!\!engine\.mediaSource\&\&\!engine\.nativeTransport/);
  assert.match(app,/const possiblyInflated=activeTimeline\(\)\.inflated/);
- assert.match(app,/silentTailMonitor\.read\(engine\.analyser\)/);
+ assert.match(app,/silentTailMonitor\.read\(engine\.sourceAnalyser\)/);
  assert.match(app,/recovering:!!recoveryOperation,confirmedSilentTail/);
  assert.match(app,/silentTailMonitor\.reset\(\)/);
  assert.match(app,/silentTailMonitor\.cancelSilence\(\)/);
+});
+
+test('cached canonical recording: confirmed silence is invalidated by seek, missing samples or audible audio',()=>{
+ const guard=new SilentTailMonitor();
+ sample(guard,150,.05,1000,{offline:true});
+ for(let t=205;t<=216;t++)sample(guard,t,0,(t-204)*1000,{offline:true});
+ assert.equal(guard.confirmed,true);
+ assert.equal(sample(guard,217,null,13000,{offline:true,valid:false}),false);
+ assert.equal(guard.confirmed,false);
+ assert.equal(sample(guard,218,0,14000,{offline:true}),false);
+ assert.equal(sample(guard,250,0,15000,{offline:true}),false);
+ assert.equal(guard.confirmed,false);
+ assert.equal(sample(guard,251,.05,16000,{offline:true}),false);
+ assert.equal(guard.audibleExtended,true);
+ assert.equal(mediaTimeline({...track,offline:true,audibleExtended:true}).duration,390);
 });
