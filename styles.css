@@ -1146,7 +1146,7 @@ body{position:relative;min-height:100dvh;background:#05090a}
 .app-shell[data-player-surface-mode="stem"] #stem-player-device:not([hidden]){display:block;width:100%;max-width:420px;flex:none;position:relative;color:#47342d}
 .stem-hardware{position:relative;width:min(100%,390px);aspect-ratio:1;margin:0 auto;isolation:isolate}
 .stem-disc{position:absolute;inset:11%;border-radius:50%;background:radial-gradient(circle at 26% 10%,#fff5,transparent 58%),radial-gradient(circle at 70% 90%,#0003,transparent 65%),var(--stem-body);box-shadow:inset 0 1px 3px #fff7,inset -4px -8px 18px #0002,3px 12px 22px #33201840;pointer-events:none}
-.stem-disc::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background-image:radial-gradient(circle,#0002 .5px,transparent .8px),radial-gradient(circle,#fff4 .5px,transparent .8px);background-size:3px 3px,4px 4px;background-position:0 0,1px 2px;opacity:.6}
+.stem-disc::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background-image:url('./assets/stem-plastic-grain.svg');background-size:96px 96px;opacity:.85}
 .stem-icon{position:absolute;width:7%;height:7%;display:grid;place-items:center;pointer-events:none}
 .stem-icon svg{width:100%;height:100%}
 .stem-icon.stem-north{top:1%;left:46.5%}.stem-icon.stem-south{bottom:1%;left:46.5%}.stem-icon.stem-west{left:1%;top:46.5%}.stem-icon.stem-east{right:1%;top:46.5%}
@@ -1173,3 +1173,9 @@ body{position:relative;min-height:100dvh;background:#05090a}
 .app-shell[data-player-surface-mode="stem"] #player-section .progress-foot{color:#49362f!important}
 .app-shell[data-player-surface-mode="stem"][data-audio-provider="youtube-official"] #player-section #stem-player-device{display:none!important}
 .app-shell[data-player-surface-mode="stem"][data-audio-provider="youtube-official"] #player-section > #youtube-player-dialog{display:block!important}
+
+/* Soft molded rim and diffused light: static layers, no animated filters. */
+.stem-disc{box-shadow:inset 0 1px 3px #fff9,inset 2px 3px 9px #fff2,inset -6px -11px 22px #321a192b,3px 12px 20px #33201840,0 1px 2px #33201829}
+.stem-led-bed{box-shadow:inset 0 2px 6px #38251f70,inset 0 -1px 2px #fff3,0 1px 1px #fff6}
+.stem-led-bed i::after{background:radial-gradient(circle at 38% 34%,color-mix(in srgb,var(--stem-led) 25%,white) 0%,color-mix(in srgb,var(--stem-led) 72%,white) 45%,var(--stem-led) 100%);box-shadow:0 0 5px var(--stem-led),0 0 11px color-mix(in srgb,var(--stem-led) 50%,transparent)}
+.stem-center{box-shadow:inset 0 1px 2px #fff7,inset 0 -1px 2px #0002,0 2px 3px #0003;outline-offset:3px}

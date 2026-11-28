@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {radialStemLevel,stemPlayerMarkup,normalizeStemColor,clampStemLevel} from '../ui/stem-player.js';
+import {radialStemLevel,stemPlayerMarkup,normalizeStemColor,clampStemLevel,stemThemeBody} from '../ui/stem-player.js';
 import {normalizePlayerSurfaceMode,renderPlayerSurfaceMenu} from '../ui/player-surface.js';
 test('four directions increase volume away from center',()=>{
  const rect={left:10,top:20,width:100,height:100};
@@ -28,3 +28,5 @@ test('safe colors and existing transport integration',()=>{
  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
  assert.equal((html.match(/<audio\b/g)||[]).length,1);
 });
+
+test('theme body matches the actual matte blend and invalid colors fall back safely',()=>{assert.equal(stemThemeBody('#000000'),'#827067');assert.equal(stemThemeBody('invalid'),'#c5a99d')});

@@ -10,6 +10,7 @@ export function radialStemLevel(direction,rect,x,y){
  return Math.round(clampStemLevel(direction==='north'||direction==='west'?1-fraction:fraction)*100)/100;
 }
 export function normalizeStemColor(value){return /^#[0-9a-f]{6}$/i.test(value||'')?value:''}
+export function stemThemeBody(accent){const color=normalizeStemColor(accent);if(!color)return '#c5a99d';return '#'+[1,3,5].map((i,j)=>Math.round(parseInt(color.slice(i,i+2),16)*.34+[197,169,157][j]*.66).toString(16).padStart(2,'0')).join('')}
 export function stemPlayerMarkup(){
  const bars=STEM_KINDS.map(k=>'<div class="stem-icon stem-'+directions[k]+'" aria-hidden="true">'+svg(icons[k])+'</div><div class="stem-rail stem-'+directions[k]+'" data-stem-rail="'+k+'" role="slider" tabindex="0" aria-label="Volume de '+STEM_LABELS[k]+'" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-orientation="'+(['vocal','bass'].includes(k)?'vertical':'horizontal')+'" aria-disabled="true"><span class="stem-led-bed" aria-hidden="true">'+Array.from({length:5},()=>'<i></i>').join('')+'</span></div>').join('');
  return '<div class="stem-hardware"><div class="stem-disc" aria-hidden="true"></div>'+bars+'<button type="button" id="stem-center-play" class="stem-center" aria-label="Reproduzir"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg></button></div><div class="stem-actions"><button type="button" id="stem-setup">Preparar stems</button><details class="stem-customize"><summary aria-label="Personalizar Stem Player">✧</summary><div><label>Carcaça <input type="color" id="stem-body-color" value="#cc947f"></label><label>Barras <input type="color" id="stem-led-color" value="#ff897b"></label><button type="button" id="stem-theme-reset">Seguir tema</button></div></details></div><p id="stem-player-status" role="status" aria-live="polite"></p>';
@@ -20,12 +21,14 @@ export function createStemPlayer(root,{getState,onLevel,onPlay,onSetup,onColor,o
  let currentPointer=null;
  const enabled=()=>{const s=getState();return s.ready&&!s.official&&!s.busy};
  function sync(){
-  const s=getState(),ready=enabled();
+  const s=getState(),ready=s.ready&&!s.official&&!s.busy;
   for(const rail of rails){
    const level=ready?clampStemLevel(s.levels[rail.dataset.stemRail]):0;
-   rail.setAttribute('aria-disabled',String(!ready));rail.tabIndex=ready?0:-1;
-   rail.setAttribute('aria-valuenow',String(Math.round(level*100)));
-   rail.querySelectorAll('i').forEach((led,i)=>{const lit=clampStemLevel(level*5-i);led.style.setProperty('--lit',String(lit));});
+   const available=String(!ready),value=String(Math.round(level*100));
+   if(rail.getAttribute('aria-disabled')!==available)rail.setAttribute('aria-disabled',available);
+   if(rail.tabIndex!==(ready?0:-1))rail.tabIndex=ready?0:-1;
+   if(rail.getAttribute('aria-valuenow')!==value)rail.setAttribute('aria-valuenow',value);
+   rail.querySelectorAll('i').forEach((led,i)=>{const lit=clampStemLevel(level*5-i);if(led.style.getPropertyValue('--lit')!==String(lit))led.style.setProperty('--lit',String(lit));});
   }
   const playing=s.playing||s.preparing;
   center.querySelector('use').setAttribute('href',playing?'#i-pause':'#i-play');
@@ -40,7 +43,7 @@ export function createStemPlayer(root,{getState,onLevel,onPlay,onSetup,onColor,o
  for(const rail of rails){
   rail.addEventListener('pointerdown',e=>{
    if(!enabled()||currentPointer!==null||(e.pointerType==='mouse'&&e.button!==0))return;
-   e.preventDefault();currentPointer=e.pointerId;rail.setPointerCapture(e.pointerId);change(rail,e);
+   e.preventDefault();rail.focus({preventScroll:true});currentPointer=e.pointerId;try{rail.setPointerCapture(e.pointerId)}catch{currentPointer=null}change(rail,e);
   });
   rail.addEventListener('pointermove',e=>{if(currentPointer===e.pointerId&&rail.hasPointerCapture(e.pointerId))change(rail,e)});
   for(const name of ['pointerup','pointercancel','lostpointercapture'])rail.addEventListener(name,e=>{if(currentPointer===e.pointerId)currentPointer=null});
