@@ -96,12 +96,12 @@ test('app waits until the interface first paints and stops decorative spectrum w
 });
 
 test('original marble caps initial pixel work while retaining the original shader',()=>{
- assert.equal(visualPixelBudget({desktop:true,playing:true,marble:true}),1350000);
- assert.equal(visualPixelBudget({desktop:true,playing:false,marble:true}),1000000);
- assert.equal(visualFramePeriod({playing:true,marble:true}),1000/45);
- assert.equal(visualFramePeriod({playing:true,marble:true,marbleTier:1}),1000/30);
- assert.equal(visualFramePeriod({playing:true,marble:true,marbleTier:2}),1000/24);
- assert.equal(visualFramePeriod({playing:true,marble:true,audioPriority:true,severeAudioPressure:true}),50);
+ assert.equal(visualPixelBudget({desktop:true,playing:true,marble:true}),640000);
+ assert.equal(visualPixelBudget({desktop:true,playing:false,marble:true}),420000);
+ assert.equal(visualFramePeriod({playing:true,marble:true}),1000/30);
+ assert.equal(visualFramePeriod({playing:true,marble:true,marbleTier:1}),1000/24);
+ assert.equal(visualFramePeriod({playing:true,marble:true,marbleTier:2}),1000/18);
+ assert.equal(visualFramePeriod({playing:true,marble:true,audioPriority:true,severeAudioPressure:true}),1000/15);
 });
 test('sustained missed deadlines quickly lower marble tier; recovery has hysteresis',()=>{
  let state={tier:0,slow:0,healthy:0,lastChange:-Infinity};

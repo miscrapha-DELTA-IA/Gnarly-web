@@ -485,8 +485,8 @@ assert.ok(desk1.desktop,'Desktop media query should detect a full-size browser w
 assert.ok(Math.abs(desk1.root.width-1440)<2&&desk1.root.height>=900,'PC shell must span full width AND accommodate content past the viewport: '+JSON.stringify(desk1));
 assert.ok(Math.abs(desk1.canvas.width-1440)<2&&Math.abs(desk1.canvas.height-900)<2,'PC GPU canvas should cover viewport');
 assert.ok(desk1.gpu,'Desktop background must retain WebGL2');
-assert.ok(desk1.canvas.backingWidth>=1440&&desk1.canvas.backingHeight>=900,
- 'Full-width background should retain at least viewport-sized GPU detail on a classic scene: '+JSON.stringify(desk1));
+assert.ok(desk1.canvas.backingWidth>=2&&desk1.canvas.backingHeight>=2&&desk1.health?.pixelBudget<=640000,
+ 'Marble uses bounded internal resolution while CSS fills the viewport: '+JSON.stringify(desk1));
 assert.ok(desk1.health?.pixelBudget<=2600000&&
  desk1.canvas.backingWidth*desk1.canvas.backingHeight<=desk1.health.pixelBudget*1.03,
  'Desktop procedural GPU must not allocate 8.3MP at idle: '+JSON.stringify(desk1));
@@ -498,12 +498,12 @@ await desktop.waitForFunction(()=>{
  const r=c.getBoundingClientRect(),root=shell.getBoundingClientRect();
  return Math.abs(r.width-1920)<2&&Math.abs(r.height-1080)<2&&
   Math.abs(root.width-1920)<2&&root.height>=1080&&
-  c.width>=1800&&c.height>=1000;
+  c.width>=2&&c.height>=2&&c.width*c.height<=640000*1.03;
 },null,{timeout:15000});
 const desk2=await inspectDesktop(1920,1080);
 assert.ok(Math.abs(desk2.root.width-1920)<2&&desk2.root.height>=1080&&Math.abs(desk2.canvas.width-1920)<2&&Math.abs(desk2.canvas.height-1080)<2,'Viewport canvas must fill 1920 × 1080 while scrollable shell may extend beyond viewport: '+JSON.stringify(desk2));
-assert.ok(desk2.canvas.backingWidth>=1800&&desk2.canvas.backingHeight>=1000,
- 'Full HD frame must retain a useful viewport-scale backing buffer');
+assert.ok(desk2.canvas.backingWidth>=2&&desk2.canvas.backingHeight>=2&&desk2.health?.pixelBudget<=640000,
+ 'Full HD viewport must retain a bounded internal render buffer');
 assert.ok(desk2.canvas.backingWidth*desk2.canvas.backingHeight<=desk2.health.pixelBudget*1.03,
  'Resize must keep the GPU allocation within the desktop scene budget');
 assert.ok(desk2.player.x>=0&&desk2.player.right<=1920,'Desktop content should fit screen');

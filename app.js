@@ -3280,6 +3280,8 @@ function syncVisual(now=performance.now()){
   return;
  }
  lastVisualSyncAt=now;
+ const marbleLite=visual.isOriginalMarble()?'on':'off';
+ if(app.dataset.marbleLite!==marbleLite)app.dataset.marbleLite=marbleLite;
  const official=state.audioState==='official'&&officialTrackId===state.current?.id;
  visual.setSong(audio.currentTime||0,state.current?.source!=='preview'?activeTimeline().duration:state.current?.duration||0,state.artworkHue);
  const pulse=pads.getPulse(),active=!document.hidden&&(
