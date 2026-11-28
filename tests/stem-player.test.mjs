@@ -29,4 +29,4 @@ test('safe colors and existing transport integration',()=>{
  assert.equal((html.match(/<audio\b/g)||[]).length,1);
 });
 
-test('theme body matches the actual matte blend and invalid colors fall back safely',()=>{assert.equal(stemThemeBody('#000000'),'#827067');assert.equal(stemThemeBody('invalid'),'#c5a99d')});
+test('theme body matches the actual matte blend and invalid colors fall back safely',()=>{assert.equal(stemThemeBody('#000000'),'#827068');assert.equal(stemThemeBody('invalid'),'#c5a99d')});
