@@ -121,3 +121,26 @@ test('theme/experience/reaction menus retain DOM and scroll for simple selection
  assert.doesNotMatch(code,/\.innerHTML=|replaceChildren\(|\.scrollTo\(/);
  assert.match(app,/if\(state\.sheet&&!refreshVisualSheetSelection\(\)\)renderSheet\(\)/);
 });
+
+test('late rendering skips missed deadlines instead of issuing a catch-up burst',()=>{
+ const prevRAF=globalThis.requestAnimationFrame,prevDoc=globalThis.document;
+ try{
+  globalThis.requestAnimationFrame=()=>1;globalThis.document={hidden:false};
+  const v=Object.create(FluidVisual.prototype);
+  let frames=0;
+  Object.assign(v,{running:true,loopEpoch:1,last:0,nextFrameAt:0,start:0,
+   paused:false,glLost:false,rendererReady:true,renderedFrames:0,
+   targetFramePeriod:()=>1000/45,noteFramePacing:()=>{},
+   renderFrame:()=>{frames++}});
+  v.draw(100,1);v.draw(400,1);
+  assert.equal(frames,2);
+  assert.ok(v.nextFrameAt>=400+1000/45);
+  v.draw(416,1);assert.equal(frames,2);
+  v.draw(433,1);assert.equal(frames,3);
+  globalThis.document.hidden=true;v.draw(500,1);
+  assert.equal(v.last,0);assert.equal(v.nextFrameAt,0);
+ }finally{
+  if(prevRAF===undefined)delete globalThis.requestAnimationFrame;else globalThis.requestAnimationFrame=prevRAF;
+  if(prevDoc===undefined)delete globalThis.document;else globalThis.document=prevDoc;
+ }
+});
