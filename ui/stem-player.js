@@ -19,9 +19,9 @@ export function createStemPlayer(root,{getState,onLevel,onPlay,onSetup,onColor,o
  root.innerHTML=stemPlayerMarkup();
  const rails=[...root.querySelectorAll('[data-stem-rail]')],center=root.querySelector('#stem-center-play'),setup=root.querySelector('#stem-setup'),status=root.querySelector('#stem-player-status');
  let currentPointer=null;
- const enabled=()=>{const s=getState();return s.ready&&!s.official&&!s.busy};
+ const enabled=()=>{const s=getState();return (s.ready||s.busy)&&!s.official};
  function sync(){
-  const s=getState(),ready=s.ready&&!s.official&&!s.busy;
+  const s=getState(),ready=(s.ready||s.busy)&&!s.official;
   for(const rail of rails){
    const level=ready?clampStemLevel(s.levels[rail.dataset.stemRail]):0;
    const available=String(!ready),value=String(Math.round(level*100));
@@ -36,7 +36,7 @@ export function createStemPlayer(root,{getState,onLevel,onPlay,onSetup,onColor,o
   center.setAttribute('aria-busy',String(!!s.preparing));
   setup.disabled=!!s.official;
   setup.textContent=s.ready?'Opções de stems':s.busy?'Separação em andamento':'Preparar stems';
-  const message=s.official?'Stems exigem áudio nativo.':s.busy?'Preparando quatro fontes…':s.ready?'': 'Áudio original · prepare quatro fontes para mixar.';
+  const message=s.official?'Stems exigem áudio nativo.':s.status&&(s.busy||!s.ready)?s.status:s.ready?'': 'Áudio original · prepare quatro fontes para mixar.';
   if(status.textContent!==message)status.textContent=message;
  }
  const change=(rail,e)=>{if(!enabled())return;onLevel(rail.dataset.stemRail,radialStemLevel(directions[rail.dataset.stemRail],rail.getBoundingClientRect(),e.clientX,e.clientY));sync()};

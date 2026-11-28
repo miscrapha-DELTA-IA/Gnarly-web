@@ -51,7 +51,8 @@ import {renderLyricStylePanel} from './ui/lyric-style-panel.js';
 import {transcribeMidiFile,PITCH_FILE_LIMIT} from './lib/audio-midi-transcriber.js';
 import {validateNotes,harmonySummary,notesToMidi} from './lib/music-note-intelligence.js';
 import {renderAppInstallGuide,installModeFromBrowser,installPlatform} from './lib/app-install.js';
-import {demucsStatus,prepareDemucsAudio,separateWithBestModel} from './lib/demucs-cloud.js';
+import {SegmentPlayer,connectGuardian} from './lib/guardian-progressive.js';
+import {prepareDemucsAudio} from './lib/demucs-cloud.js';
 import {renderMusicPanel,mixerValue} from './ui/music-panel.js';
 import {createDisplayStore,renderDisplayPanel} from './ui/display-panel.js';
 import {deviceLayout,themeAccent,attachEyeGestures,OFFICIAL_SUPPORT_URL} from './lib/responsive-shell.js';
@@ -455,7 +456,7 @@ const state={
   gnarly2Material:getSetting('gnarly2Material','PRISM CARMINE'),
   gnarlyAccentEnabled:getSetting('gnarlyAccentEnabled','no')==='yes',
   materialLayer:getSetting('materialLayer','none'),lyricStyle:lyricFonts.global,
-  stemStatus:'Separação neural de quatro fontes por GPU gratuita quando disponível. Você também pode carregar quatro Stems.',
+  stemStatus:'Prepare quatro fontes no Guardian ou importe seus stems.',
   demucsBusy:false,demucsAbort:null,demucsAvailable:false,demucsChecked:false,stemModel:'',
   speed:restoredPlaybackSpeed(getSetting('speed','1'),getSetting('preset','ORIGINAL')),reverb:Number(getSetting('reverb','0')),bass:Number(getSetting('bass','0')),
   pitch:getSetting('pitch','yes')!=='no',musicTab:'speedPitch',omniboxTab:getSetting('omniboxTab','search'),micRecorder:null,micStream:null,micChunks:[],exportStyle:'Clássica',
@@ -1039,11 +1040,11 @@ function initializeStemSurface(){
  if(stemSurface)return;
  const root=$('#stem-player-device');
  stemSurface=createStemPlayer(root,{
-  getState:()=>({ready:stems.ready,levels:stems.levels,playing:state.playing,preparing:isAwaitingInitialAudio(),busy:state.demucsBusy,official:state.audioState==='official'}),
+  getState:()=>({ready:stems.ready,levels:stems.levels,playing:state.playing,preparing:isAwaitingInitialAudio(),busy:state.demucsBusy,status:state.stemStatus,official:state.audioState==='official'}),
   onPlay:toggleFirstPlay,
   onSetup:()=>handleCommand('go-stems'),
   onLevel:(kind,value)=>{
-   if(!stems.ready||state.audioState==='official')return;
+   if((!stems.ready&&!state.demucsBusy)||state.audioState==='official')return;
    stems.setLevel(kind,value);
   },
   onColor:(kind,value)=>{setSetting('stemColor.'+kind,normalizeStemColor(value));syncStemColors()},
@@ -1589,7 +1590,7 @@ function selectTrack(track,autoplay=true,{fromQueue=false,fromHistory=false,tdrH
  lyricWorkshop.clear();
  rebufferWatch=null;midstreamRescueSelection=-1;
  audioDelivery.select(track);recoveryOperation=null;state.userPaused=false;
- state.demucsAbort?.abort();metadataAbort?.abort();invalidateMidiAnalysis();lyricsAIController?.abort();state.lyricsAIWorking=false;pads.resetSong();stems.clear();state.stemModel='';state.stemStatus='Escolha quatro Stems ou solicite separação automática.';
+ state.demucsAbort?.abort();state.demucsAbort=null;state.demucsBusy=false;metadataAbort?.abort();invalidateMidiAnalysis();lyricsAIController?.abort();state.lyricsAIWorking=false;pads.resetSong();stems.clear();state.stemModel='';state.stemStatus='Escolha quatro Stems ou solicite separação automática.';
  closeYouTubePlayer();audio.pause();state.playing=false;state.current=track;
  karaokeStage.resetForTrack();
  state.lyricStyle=lyricFonts.selected(track).style;applyLyricStyle(app,state.lyricStyle);void loadLyricTypeface(designFont(state.lyricStyle));
@@ -2772,41 +2773,47 @@ const visualTile=(name)=>`<button class="visual-choice ${(state.theme===name||(s
 const experienceTile=(v)=>`<button class="visual-choice ${state.experience===v.id?'active':''}" data-experience="${v.id}"><strong>${safe(v.name)}</strong><small>${safe(v.detail)}</small></button>`;
 const btn=(caption,command,other='')=>`<button class="action-button ${other}" data-command="${command}">${caption}</button>`;
 const setting=(id,title,value,minimum,maximum,step,unit)=>`<div class="setting"><div class="setting-title"><span>${title}</span><span id="${id}-value">${Number(value).toFixed(step<1?2:0)}${unit}</span></div><input id="${id}" data-slider="${id}" type="range" min="${minimum}" max="${maximum}" step="${step}" value="${value}" aria-label="${title}" /></div>`;
-async function refreshCloudStemAvailability(){
- try{
-  const status=await demucsStatus();
-  state.demucsChecked=true;state.demucsAvailable=status.ready;
-  if(isModuleOpen('controls')&&state.musicTab==='stems'&&!state.demucsBusy&&!stems.ready){
-   state.stemStatus=status.ready?'GPU gratuita disponível · '+status.providerName+' · quatro fontes. Sujeito a cota, fila e consentimento.':'GPU temporariamente indisponível. Ainda é possível carregar quatro arquivos separados.';
-   renderModule('controls');
-  }
- }catch{state.demucsChecked=true;state.demucsAvailable=false;
-  if(isModuleOpen('controls')&&state.musicTab==='stems'&&!stems.ready&&!state.demucsBusy){state.stemStatus='Não foi possível verificar a GPU. Confira a conexão ou importe os quatro arquivos.';renderModule('controls')}
- }
+let guardianDirectory=null;
+function refreshCloudStemAvailability(){
+ state.demucsAvailable=typeof window.showDirectoryPicker==='function';
 }
-
 async function startDemucs(){
  if(state.demucsBusy||state.audioState==='official')return;
- if(stems.ready){toast('Stems já carregados. Desative-os para separar novamente.');return;}
- if(!state.current){toast('Escolha uma música para separar.');return;}
- const ac=new AbortController();state.demucsAbort=ac;state.demucsBusy=true;
- const current=state.current, update=s=>{if(state.current!==current)return;state.stemStatus=s;refreshStemSurface();if(isModuleOpen('controls')&&state.musicTab==='stems')renderModule('controls')};
+ if(!state.current){toast('Escolha uma música para separar.');return}
+ if(typeof window.showDirectoryPicker!=='function'){
+  state.stemStatus='A conexão local exige um navegador com acesso a pastas. Importe quatro stems neste dispositivo.';
+  renderActiveSurfaces();return;
+ }
+ const current=state.current, ac=new AbortController();
+ const update=message=>{
+  if(state.current!==current || state.demucsAbort!==ac)return;
+  state.stemStatus=message;refreshStemSurface();
+  if(isModuleOpen('controls')&&state.musicTab==='stems')renderModule('controls');
+ };
+ state.demucsAbort=ac;state.demucsBusy=true;
+ let player;
  try{
-  update('Verificando modelo e cota GPU…');
-  const status=await demucsStatus();
-  state.demucsChecked=true;state.demucsAvailable=status.ready;
-  if(!status.ready)throw Error(status.enabled&&!status.provider_available?'O serviço gratuito de separação está temporariamente indisponível.':'Nenhuma GPU de separação autorizada está ativa.');
-  if(!confirm('Separar em 4 fontes com '+status.providerName+'? O áudio será enviado para um Space externo do Hugging Face, sujeito a filas e cotas. Continue apenas se tem autorização para processar esta música.')){update('Separação cancelada.');return;}
-  const source=await prepareDemucsAudio(current,audio,{signal:ac.signal});
-  if(state.current!==current)throw Error('Faixa trocada; separação cancelada.');
-  const result=await separateWithBestModel({...source,status,signal:ac.signal,onStatus:update});
-  if(state.current!==current)throw Error('Faixa trocada; resultado descartado.');
-  update('Conectando 4 fontes ao mixer…');
-  const loaded=await stems.load(result.files);if(state.current!==current||ac.signal.aborted)return;if(!loaded)throw Error('Não foi possível iniciar as quatro fontes. Áudio original preservado.');state.stemModel=result.model;
-  update(result.model+' pronto · Voz, Bateria, Baixo e Outros independentes.');
-  toast('Stems '+result.model+' prontos.');
- }catch(e){update(e?.name==='AbortError'?'A solicitação foi cancelada (a GPU pode continuar processando na fila).':e.message||'Não foi possível separar esta música.');}
- finally{state.demucsBusy=false;state.demucsAbort=null;refreshStemSurface();if(isModuleOpen('controls'))renderModule('controls')}
+  update('Selecione a pasta Guardian Stems do PC.');
+  const dir=guardianDirectory||await window.showDirectoryPicker({id:'guardian-stems',mode:'readwrite'});
+  ac.signal.throwIfAborted();
+  await engine.resume({requireGraph:true});
+  if(!engine.mediaSource)throw Error('O Stem Player precisa do grafo de áudio ativo.');
+  update('Identificando a gravação…');
+  const {blob}=await prepareDemucsAudio(current,audio,{signal:ac.signal});
+  ac.signal.throwIfAborted();
+  stems.clear();
+  player=new SegmentPlayer(engine,audio,stems.levels);
+  stems.progressive=player;
+  state.stemModel='Guardian · Spleeter ONNX';
+  await connectGuardian({dir,source:blob,player,signal:ac.signal,onStatus:message=>{
+   guardianDirectory=dir;update(message);
+  }});
+ }catch(error){
+  if(!ac.signal.aborted){guardianDirectory=null;update(error.name==='AbortError'?'Seleção cancelada.':error.message)}
+ }finally{
+  if(player && stems.progressive===player)stems.clear();
+  if(state.demucsAbort===ac){state.demucsAbort=null;state.demucsBusy=false;renderActiveSurfaces()}
+ }
 }
 
 function setSmartMode(mode){
@@ -3237,7 +3244,7 @@ function handleCommand(command){switch(command){
   document.body.append(link);link.click();link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),2500);break;
  }
- case 'import':$('#audio-import').click();break;case 'load-lrc':$('#lrc-import').click();break;case 'retry-lyrics':if(state.current)void loadAutoLyrics(state.current);break;case 'lyrics-ai':if(state.current&&!state.lyricsAIWorking)$('#lyrics-ai-import').click();break;case 'load-background':$('#background-import').click();break;case 'use-photo':if(state.backgroundURL){state.backgroundMode='custom';setSetting('backgroundMode','custom');applyBackground();renderActiveSurfaces()}break;case 'adjust-photo':state.photoAdjust=true;renderActiveSurfaces();break;case 'done-photo':state.photoAdjust=false;renderActiveSurfaces();break;case 'show-visual':state.backgroundMode='visual';setSetting('backgroundMode','visual');applyBackground();closeSheet();break;case 'show-cover':if(!state.current?.artwork){toast('Selecione uma música com capa primeiro.');break}state.backgroundMode='cover';setSetting('backgroundMode','cover');applyBackground();closeSheet();break;case 'remove-background':if(state.backgroundURL)URL.revokeObjectURL(state.backgroundURL);state.backgroundURL=null;state.photoAdjust=false;state.backgroundMode='visual';setSetting('backgroundMode','visual');applyBackground();toast('Tema animado restaurado');break;case 'clear-queue':clearNextDiscoveryStatus();state.queue.length=0;navigationRevision++;nextDiscovery=null;invalidateSmartFill();queueAudioWarmup.cancel();updatePlayer();renderActiveSurfaces();break;case 'play-youtube':if(state.current?.source==='youtube')openYouTubePlayer(state.current);break;case 'reset-audio':state.speed=1;state.reverb=0;state.bass=0;state.pitch=true;state.preset='ORIGINAL';commitSpeedMix();engine.setBass(0);engine.setReverb(0);for(const p of ['speed','bass','reverb','pitch','preset'])setSetting(p,p==='pitch'?'yes':p==='preset'?'ORIGINAL':p==='speed'?1:0);renderActiveSurfaces();break;case 'go-theme':openSheet('theme');break;case 'go-experience':openSheet('experience');break;case 'go-reaction':openSheet('reaction');break;case 'go-lyric-style':openSheet('lyric-style');break;case 'restore-theme':state.theme=restoredThemeAfterGnarly(state.previousTheme);setSetting('theme',state.theme);updateBadges();renderActiveSurfaces();break;case 'reset-theme-only':state.theme='ACID';setSetting('theme',state.theme);updateBadges();renderActiveSurfaces();break;case 'reset-experience-only':state.experience='original';setSetting('experience',state.experience);updateBadges();renderActiveSurfaces();break;case 'reset-reaction-only':state.reaction='FLUIDO';setSetting('reaction',state.reaction);updateBadges();renderActiveSurfaces();break;case 'reset-visual':state.theme='ACID';state.experience='original';state.reaction='FLUIDO';state.materialLayer='none';for(const k of ['theme','experience','reaction','materialLayer'])setSetting(k,state[k]);updateBadges();renderActiveSurfaces();break;case 'open-stem-player':closeSheet();applyPlayerSurfaceMode('stem');break;case 'go-stems':state.musicTab='stems';openSheet('controls');void refreshCloudStemAvailability();break;case 'go-speed-pitch':state.musicTab='speedPitch';openSheet('controls');break;case 'auto-demucs':void startDemucs();break;case 'cancel-stems':state.demucsAbort?.abort();state.stemStatus='Cancelamento solicitado; o provedor pode continuar consumindo a cota.';renderActiveSurfaces();break;case 'load-stems':if(!state.current){toast('Selecione uma música antes de importar Stems.');break}$('#stems-import').click();break;case 'reset-stems':stems.applyPreset('original');renderActiveSurfaces();break;case 'clear-stems':stems.clear();state.stemModel='';state.stemStatus='Mixer desativado. Voltamos ao áudio original.';renderActiveSurfaces();break;case 'go-controls':state.musicTab='speedPitch';openSheet('controls');break;case 'go-performance':openSheet('performance');break;case 'go-library':openSheet('library');break;case 'download-current':if(state.current)void downloadOfflineTrack(state.current);else toast('Selecione uma faixa antes de baixar');break;case 'go-playlists':openSheet('playlists');break;case 'go-favorites':openSheet('favorites');break;case 'go-queue':openSheet('queue');break;case 'karaoke-mic':void karaokeStage.toggleMic();break;case 'karaoke-expand':karaokeStage.open($('#karaoke-expand-button'));closeSheet();break;case 'karaoke-record':void toggleMicRecording();break;case 'karaoke-share-score':void shareKaraokeScore();break;case 'go-karaoke':openSheet('karaoke');karaokeStage.updateScore();break;case 'go-display':openSheet('display');break;
+ case 'import':$('#audio-import').click();break;case 'load-lrc':$('#lrc-import').click();break;case 'retry-lyrics':if(state.current)void loadAutoLyrics(state.current);break;case 'lyrics-ai':if(state.current&&!state.lyricsAIWorking)$('#lyrics-ai-import').click();break;case 'load-background':$('#background-import').click();break;case 'use-photo':if(state.backgroundURL){state.backgroundMode='custom';setSetting('backgroundMode','custom');applyBackground();renderActiveSurfaces()}break;case 'adjust-photo':state.photoAdjust=true;renderActiveSurfaces();break;case 'done-photo':state.photoAdjust=false;renderActiveSurfaces();break;case 'show-visual':state.backgroundMode='visual';setSetting('backgroundMode','visual');applyBackground();closeSheet();break;case 'show-cover':if(!state.current?.artwork){toast('Selecione uma música com capa primeiro.');break}state.backgroundMode='cover';setSetting('backgroundMode','cover');applyBackground();closeSheet();break;case 'remove-background':if(state.backgroundURL)URL.revokeObjectURL(state.backgroundURL);state.backgroundURL=null;state.photoAdjust=false;state.backgroundMode='visual';setSetting('backgroundMode','visual');applyBackground();toast('Tema animado restaurado');break;case 'clear-queue':clearNextDiscoveryStatus();state.queue.length=0;navigationRevision++;nextDiscovery=null;invalidateSmartFill();queueAudioWarmup.cancel();updatePlayer();renderActiveSurfaces();break;case 'play-youtube':if(state.current?.source==='youtube')openYouTubePlayer(state.current);break;case 'reset-audio':state.speed=1;state.reverb=0;state.bass=0;state.pitch=true;state.preset='ORIGINAL';commitSpeedMix();engine.setBass(0);engine.setReverb(0);for(const p of ['speed','bass','reverb','pitch','preset'])setSetting(p,p==='pitch'?'yes':p==='preset'?'ORIGINAL':p==='speed'?1:0);renderActiveSurfaces();break;case 'go-theme':openSheet('theme');break;case 'go-experience':openSheet('experience');break;case 'go-reaction':openSheet('reaction');break;case 'go-lyric-style':openSheet('lyric-style');break;case 'restore-theme':state.theme=restoredThemeAfterGnarly(state.previousTheme);setSetting('theme',state.theme);updateBadges();renderActiveSurfaces();break;case 'reset-theme-only':state.theme='ACID';setSetting('theme',state.theme);updateBadges();renderActiveSurfaces();break;case 'reset-experience-only':state.experience='original';setSetting('experience',state.experience);updateBadges();renderActiveSurfaces();break;case 'reset-reaction-only':state.reaction='FLUIDO';setSetting('reaction',state.reaction);updateBadges();renderActiveSurfaces();break;case 'reset-visual':state.theme='ACID';state.experience='original';state.reaction='FLUIDO';state.materialLayer='none';for(const k of ['theme','experience','reaction','materialLayer'])setSetting(k,state[k]);updateBadges();renderActiveSurfaces();break;case 'open-stem-player':closeSheet();applyPlayerSurfaceMode('stem');break;case 'go-stems':state.musicTab='stems';openSheet('controls');void refreshCloudStemAvailability();break;case 'go-speed-pitch':state.musicTab='speedPitch';openSheet('controls');break;case 'auto-demucs':void startDemucs();break;case 'cancel-stems':state.demucsAbort?.abort();state.stemStatus='Preparação cancelada.';renderActiveSurfaces();break;case 'load-stems':if(!state.current){toast('Selecione uma música antes de importar Stems.');break}$('#stems-import').click();break;case 'reset-stems':stems.applyPreset('original');renderActiveSurfaces();break;case 'clear-stems':state.demucsAbort?.abort();stems.clear();state.stemModel='';state.stemStatus='Mixer desativado. Voltamos ao áudio original.';renderActiveSurfaces();break;case 'go-controls':state.musicTab='speedPitch';openSheet('controls');break;case 'go-performance':openSheet('performance');break;case 'go-library':openSheet('library');break;case 'download-current':if(state.current)void downloadOfflineTrack(state.current);else toast('Selecione uma faixa antes de baixar');break;case 'go-playlists':openSheet('playlists');break;case 'go-favorites':openSheet('favorites');break;case 'go-queue':openSheet('queue');break;case 'karaoke-mic':void karaokeStage.toggleMic();break;case 'karaoke-expand':karaokeStage.open($('#karaoke-expand-button'));closeSheet();break;case 'karaoke-record':void toggleMicRecording();break;case 'karaoke-share-score':void shareKaraokeScore();break;case 'go-karaoke':openSheet('karaoke');karaokeStage.updateScore();break;case 'go-display':openSheet('display');break;
  case 'cover-presentation-auto':case 'cover-presentation-editorial':case 'cover-presentation-fill':{
   const chosen=command.slice('cover-presentation-'.length);
   if(!WALLPAPER_MODES.includes(chosen))break;
@@ -3329,7 +3336,7 @@ $('#stems-import').addEventListener('change',async e=>{
  const current=state.current;if(!current)return toast('Escolha uma música primeiro');
  if(state.demucsBusy||state.audioState==='official')return;
  state.stemStatus='Carregando fontes Stems…';if(isModuleOpen('controls'))renderModule('controls');
- try{const loaded=await stems.load(files);if(state.current!==current)return;
+ try{state.demucsAbort?.abort();const loaded=await stems.load(files);if(state.current!==current)return;
   if(!loaded)throw Error('Não foi possível iniciar as quatro fontes. Áudio original preservado.');
   state.stemStatus='Quatro fontes reais conectadas ao mixer GNARLY.';toast('Stems prontos: voz, bateria, baixo e outros.');
  }catch(err){if(state.current!==current)return;state.stemStatus=err.message;toast(err.message)}
