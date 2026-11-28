@@ -62,7 +62,7 @@ async function inspect({name,theme,experience,width,height,dpr,workload,maxPixel
 }
 try{
  await inspect({name:'classic',theme:'ACID',experience:'original',
-  width:1600,height:900,dpr:2,workload:'classic',maxPixels:2600000});
+  width:1600,height:900,dpr:2,workload:'classic',maxPixels:1000000});
  await inspect({name:'GNARLY 2 layered',theme:'GNARLY 2',experience:'original',
   width:1100,height:740,dpr:1,workload:'layered',maxPixels:1250000});
 }finally{await browser.close()}

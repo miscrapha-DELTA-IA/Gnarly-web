@@ -3273,8 +3273,8 @@ function syncVisual(now=performance.now()){
   setTimeout(()=>syncVisual(performance.now()),document.hidden?1000:400);
   return;
  }
- const cadence=state.playing&&visual.workload()==='classic'?1000/60:
-  state.playing?1000/30:1000/20;
+ // Audio-reactive sampling follows the visual budget; never poll 60 Hz for a 24/30 Hz shader.
+ const cadence=state.playing?Math.max(1000/30,visual.targetFramePeriod(now)):1000/20;
  if(lastVisualSyncAt&&now-lastVisualSyncAt<cadence){
   requestAnimationFrame(syncVisual);
   return;
