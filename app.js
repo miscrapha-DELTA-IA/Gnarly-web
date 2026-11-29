@@ -1,5 +1,5 @@
 import {guardianDirectory} from './lib/guardian-directory.js';
-import {SegmentPlayer,connectGuardian,openStemPackage,playPackage} from './lib/guardian-progressive.js';
+import {sha256,SegmentPlayer,connectGuardian,openStemPackage,playPackage} from './lib/guardian-progressive.js';
 import {invitation,streamRemote} from './lib/guardian-remote.js';
 import {FluidVisual,PALETTES} from './lib/visual-engine.js';
 import {WebAudioEngine,isIOSWebKitAudioDevice} from './lib/audio-engine.js';
@@ -1135,6 +1135,24 @@ async function startLocalStemIfReady(){
  }
 }
 
+function queuedStemHint(signal){
+ let previous=null,hint=null;
+ return ()=>{
+  const next=state.queue[0];
+  const url=next && next.id!==state.current?.id && offlineAudio(next.id);
+  if(!url || !url.startsWith('blob:') || audio.paused || audio.readyState<3 ||
+     audio.currentTime<5 || document.hidden || state.audioState!=='playing')return null;
+  if(previous!==url){
+   previous=url;hint=null;
+   void fetch(url,{signal}).then(r=>r.blob()).then(async blob=>{
+    if(blob.size>35*1024*1024 || !blob.size)return;
+    const hash=await sha256(await blob.arrayBuffer());
+    if(previous===url && !signal.aborted)hint={hash,bytes:blob.size};
+   }).catch(()=>{});
+  }
+  return hint;
+ };
+}
 async function streamGuardian(blob,ac,active,update,root,parts=null){
  if(blob.size>35*1024*1024)throw Error('Gravação acima de 35 MiB.');
  if(engine.nativeTransport)await engine.enableStudioEffects();
@@ -1147,7 +1165,7 @@ async function streamGuardian(blob,ac,active,update,root,parts=null){
  try{
   if(parts)await playPackage(parts,player,ac.signal,update);
   else if(stemInvitation)await streamRemote(stemInvitation,blob,player,ac.signal,update);
-  else await connectGuardian({dir:root,source:blob,player,signal:ac.signal,onStatus:update});
+  else await connectGuardian({dir:root,source:blob,player,signal:ac.signal,nextHint:queuedStemHint(ac.signal),onStatus:update});
  }finally{if(stems.progressive===player)stems.clear();}
 }
 async function openLocalPackage(file){
