@@ -1,3 +1,4 @@
+import {guardianDirectory} from './lib/guardian-directory.js';
 import {SegmentPlayer,connectGuardian,openStemPackage,playPackage} from './lib/guardian-progressive.js';
 import {invitation,streamRemote} from './lib/guardian-remote.js';
 import {FluidVisual,PALETTES} from './lib/visual-engine.js';
@@ -1046,13 +1047,9 @@ function scheduleLocalStem(){
  if((!localStemFolder&&!stemInvitation)||state.playerSurfaceMode!=='stem')return;
  localStemTimer=setTimeout(()=>{void startLocalStemIfReady()},1500);
 }
-async function chooseLocalStemFolder(){
- if(typeof window.showDirectoryPicker!=='function'){
-  toast('Guardian por pasta exige Chrome ou Edge no computador.');return;
- }
- if(!confirm('Ativar separação automática nesta sessão para arquivos locais ou offline que você tem autorização para processar? Escolha apenas a pasta privada dedicada ao Guardian Stems. O áudio não será enviado à nuvem.'))return;
- try{
-  const folder=await window.showDirectoryPicker({mode:'readwrite'});
+let savedGuardianFolder=null;
+let pairingRevision=0;
+async function activateGuardianFolder(folder,revision){
   let descriptor;
   try {descriptor=await (await (await folder.getFileHandle('guardian.json')).getFile()).text();}
   catch(error){if(error.name!=='NotFoundError')throw error;}
@@ -1061,9 +1058,41 @@ async function chooseLocalStemFolder(){
    if(heartbeat.protocol!==1 || !Number.isFinite(heartbeat.time) || Math.abs(Date.now()/1000-heartbeat.time)>10)
     throw Error('Guardian indisponível.');
   }else await guardianFolderStatus(folder);
+  if(revision!==pairingRevision)return;
   progressiveProtocol=Boolean(descriptor);
   localStemFolder=folder;localStemAttempt=-1;
-  toast('Guardian local conectado nesta sessão.');scheduleLocalStem();
+  scheduleLocalStem();
+}
+if(!stemInvitation && typeof window.showDirectoryPicker==='function'){
+ const revision=pairingRevision;
+ void guardianDirectory().then(async folder=>{
+  if(!folder || revision!==pairingRevision)return;
+  savedGuardianFolder=folder;
+  if(await folder.queryPermission({mode:'readwrite'})==='granted')
+   await activateGuardianFolder(folder,revision);
+ }).catch(()=>{});
+}
+async function chooseLocalStemFolder(){
+ if(typeof window.showDirectoryPicker!=='function'){
+  toast('Guardian por pasta exige Chrome ou Edge no computador.');return;
+ }
+ const revision=++pairingRevision;
+ try{
+  if(savedGuardianFolder && !localStemFolder){
+   const folder=savedGuardianFolder;
+   savedGuardianFolder=null;
+   if(await folder.requestPermission({mode:'readwrite'})==='granted'){
+    await activateGuardianFolder(folder,revision);
+    savedGuardianFolder=folder;
+    toast('Guardian reconectado.');return;
+   }
+   toast('Para escolher outra pasta, toque em conectar novamente.');return;
+  }
+  if(!confirm('Conectar e lembrar a pasta privada Guardian Stems neste navegador para separar automaticamente gravações locais ou offline autorizadas?'))return;
+  const folder=await window.showDirectoryPicker({mode:'readwrite'});
+  await activateGuardianFolder(folder,revision);
+  await guardianDirectory(folder).then(()=>{savedGuardianFolder=folder;}).catch(()=>{});
+  toast(savedGuardianFolder===folder?'Guardian pareado neste navegador.':'Guardian conectado nesta sessão.');
  }catch(e){if(e.name!=='AbortError')toast(e.message||'Guardian local indisponível.')}
 }
 async function startLocalStemIfReady(){
