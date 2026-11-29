@@ -1,4 +1,5 @@
 import {SegmentPlayer,connectGuardian,openStemPackage,playPackage} from './lib/guardian-progressive.js';
+import {invitation,streamRemote} from './lib/guardian-remote.js';
 import {FluidVisual,PALETTES} from './lib/visual-engine.js';
 import {WebAudioEngine,isIOSWebKitAudioDevice} from './lib/audio-engine.js';
 import {parseLRC,lyricIndex} from './lib/lrc.js';
@@ -1037,10 +1038,12 @@ function openPlayerSurfaceMenu(){
 }
 let stemSurface=null;
 let progressiveProtocol=false;
+const stemInvitation=invitation(location.hash);
+if(stemInvitation)history.replaceState(history.state,'',location.pathname+location.search);
 let localStemFolder=null,localStemAttempt=-1,localStemTimer=null;
 function scheduleLocalStem(){
  clearTimeout(localStemTimer);
- if(!localStemFolder||state.playerSurfaceMode!=='stem')return;
+ if((!localStemFolder&&!stemInvitation)||state.playerSurfaceMode!=='stem')return;
  localStemTimer=setTimeout(()=>{void startLocalStemIfReady()},1500);
 }
 async function chooseLocalStemFolder(){
@@ -1064,7 +1067,7 @@ async function chooseLocalStemFolder(){
  }catch(e){if(e.name!=='AbortError')toast(e.message||'Guardian local indisponível.')}
 }
 async function startLocalStemIfReady(){
- if(!localStemFolder||state.playerSurfaceMode!=='stem'||!state.current||!state.playing||
+ if((!localStemFolder&&!stemInvitation)||state.playerSurfaceMode!=='stem'||!state.current||!state.playing||
     state.audioState!=='playing'||state.demucsBusy||stems.ready||localStemAttempt===playbackSelection)return;
  const current=state.current,selection=playbackSelection,root=localStemFolder;
  const source=offlineAudio(current.id);
@@ -1082,7 +1085,7 @@ async function startLocalStemIfReady(){
   if(!res.ok)throw Error('Cópia offline indisponível.');
   const blob=await res.blob();
   if(!active())return;
-  if(progressiveProtocol){
+  if(progressiveProtocol||stemInvitation){
    await streamGuardian(blob,ac,active,update,root);
    return;
   }
@@ -1114,6 +1117,7 @@ async function streamGuardian(blob,ac,active,update,root,parts=null){
  stems.progressive=player;state.stemModel=parts?'Pacote Guardian':'Guardian · ONNX';
  try{
   if(parts)await playPackage(parts,player,ac.signal,update);
+  else if(stemInvitation)await streamRemote(stemInvitation,blob,player,ac.signal,update);
   else await connectGuardian({dir:root,source:blob,player,signal:ac.signal,onStatus:update});
  }finally{if(stems.progressive===player)stems.clear();}
 }
