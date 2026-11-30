@@ -2431,6 +2431,20 @@ async function importAudio(files){
 // Chromium/WebKit may produce brief gaps if retimed every 110 ms during drag.
 // Keep the live slider responsive, but change the decoder only after the
 // user's input settles, or immediately on its final "change" event.
+// Slider input remains immediate in memory/audio, but synchronous storage writes
+// are coalesced and flushed after the final change (or page exit).
+const pendingEffectSettings=new Map();let effectSettingsTimer=null;
+function flushEffectSettings(){
+ if(effectSettingsTimer!==null){clearTimeout(effectSettingsTimer);effectSettingsTimer=null}
+ for(const [key,value] of pendingEffectSettings)setSetting(key,value);
+ pendingEffectSettings.clear();
+}
+function scheduleEffectSetting(key,value){
+ pendingEffectSettings.set(key,value);
+ if(effectSettingsTimer!==null)clearTimeout(effectSettingsTimer);
+ effectSettingsTimer=setTimeout(flushEffectSettings,180);
+}
+window.addEventListener('pagehide',flushEffectSettings);
 let speedMixTimer=null;
 function commitSpeedMix({persistDefault=true}={}){
  if(speedMixTimer!==null){clearTimeout(speedMixTimer);speedMixTimer=null}
@@ -2465,6 +2479,7 @@ function resumePlayerAudio(){
 }
 function applyPreset(id){
  const v=musicalPreset(id);if(!v)return;
+ flushEffectSettings();
  state.preset=id;state.speed=v.speed;state.reverb=v.reverb;state.pitch=v.pitch;
  commitSpeedMix();engine.setReverb(v.reverb);
  for(const key of ['speed','reverb','pitch','preset'])
@@ -3628,7 +3643,7 @@ function handlePanelClick(e){const target=e.target.closest('button,[data-lyric-t
  }
 }
 
-function handlePanelInput(e){const el=e.target;if(el.id==='low-bandwidth-mode'){setSetting('lowBandwidth',el.checked?'yes':'no');if(lowBandwidthActive()){queueAudioWarmup.cancel();cancelNextOfflinePrefetch()}return}if(el.id==='lyric-font-search'){updateLyricFontFilter();return}if(el.id==='lyrics-ai-autofallback'){lyricsAIAutoSession=el.checked;if(el.checked&&state.current?.source==='local'&&state.current.file&&!state.lyricsSynced&&!state.lyricsAIWorking&&!lyricsAIOnce.has(state.current.id)){lyricsAIOnce.add(state.current.id);void transcribeOwnLyrics(state.current.file)}return}if(el.hasAttribute('data-dj-bpm')){pads.setBpm(el.value);return}if(el.dataset.photoParameter){const key=el.dataset.photoParameter;const v=Number(el.value);if(['photoZoom','photoX','photoY'].includes(key)&&Number.isFinite(v)){state[key]=v;setSetting(key,v);applyBackground();if(key==='photoZoom')$('#photo-zoom-value').textContent=Math.round(v*100)+'%'}return}if(el.dataset.panelToggle){displayStore.set(el.dataset.panelToggle,el.checked);applyPanelVisibility();renderActiveSurfaces();return}if(el.hasAttribute('data-zen-toggle')){displayStore.setZen(el.checked);applyPanelVisibility();renderActiveSurfaces();return}if(el.id==='search-term'){void runSearch(el.value,{live:true});return}if(el.dataset.stemLevel){const kind=el.dataset.stemLevel;stems.setLevel(kind,el.value);refreshStemSurface();const label=$(`#stem-${kind}-value`);if(label)label.textContent=`${Math.round(stems.levels[kind]*100)}%`;return}if(el.dataset.slider){const id=el.dataset.slider,v=Number(el.value);if(id==='speed'){state.speed=v;scheduleSpeedMix();state.preset='CUSTOM';setSetting('preset','CUSTOM');updatePresetButtons()}if(id==='reverb'){state.reverb=v;engine.setReverb(v);state.preset='CUSTOM';setSetting('preset','CUSTOM');updatePresetButtons()}if(id==='bass'){state.bass=v;engine.setBass(v)}if((id==='bass'||id==='reverb')&&audioEffectsRequested())void autoEnableStudioEffects();setSetting(id,v);const out=$(`#${id}-value`);if(out)out.textContent=mixerValue(id,v)}if(el.id==='pitch-check'){state.pitch=el.checked;commitSpeedMix();setSetting('pitch',state.pitch?'yes':'no');state.preset='CUSTOM';setSetting('preset','CUSTOM');updatePresetButtons()}}
+function handlePanelInput(e){const el=e.target;if(el.id==='low-bandwidth-mode'){setSetting('lowBandwidth',el.checked?'yes':'no');if(lowBandwidthActive()){queueAudioWarmup.cancel();cancelNextOfflinePrefetch()}return}if(el.id==='lyric-font-search'){updateLyricFontFilter();return}if(el.id==='lyrics-ai-autofallback'){lyricsAIAutoSession=el.checked;if(el.checked&&state.current?.source==='local'&&state.current.file&&!state.lyricsSynced&&!state.lyricsAIWorking&&!lyricsAIOnce.has(state.current.id)){lyricsAIOnce.add(state.current.id);void transcribeOwnLyrics(state.current.file)}return}if(el.hasAttribute('data-dj-bpm')){pads.setBpm(el.value);return}if(el.dataset.photoParameter){const key=el.dataset.photoParameter;const v=Number(el.value);if(['photoZoom','photoX','photoY'].includes(key)&&Number.isFinite(v)){state[key]=v;setSetting(key,v);applyBackground();if(key==='photoZoom')$('#photo-zoom-value').textContent=Math.round(v*100)+'%'}return}if(el.dataset.panelToggle){displayStore.set(el.dataset.panelToggle,el.checked);applyPanelVisibility();renderActiveSurfaces();return}if(el.hasAttribute('data-zen-toggle')){displayStore.setZen(el.checked);applyPanelVisibility();renderActiveSurfaces();return}if(el.id==='search-term'){void runSearch(el.value,{live:true});return}if(el.dataset.stemLevel){const kind=el.dataset.stemLevel;stems.setLevel(kind,el.value);refreshStemSurface();const label=$(`#stem-${kind}-value`);if(label)label.textContent=`${Math.round(stems.levels[kind]*100)}%`;return}if(el.dataset.slider){const id=el.dataset.slider,v=Number(el.value);if(id==='speed'){state.speed=v;scheduleSpeedMix()}if(id==='reverb'){state.reverb=v;engine.setReverb(v)}if(id==='bass'){state.bass=v;engine.setBass(v)}if((id==='speed'||id==='reverb')&&state.preset!=='CUSTOM'){state.preset='CUSTOM';setSetting('preset','CUSTOM');updatePresetButtons()}if((id==='bass'||id==='reverb')&&audioEffectsRequested())void autoEnableStudioEffects();scheduleEffectSetting(id,v);const out=$(`#${id}-value`);if(out)out.textContent=mixerValue(id,v)}if(el.id==='pitch-check'){state.pitch=el.checked;commitSpeedMix();setSetting('pitch',state.pitch?'yes':'no');state.preset='CUSTOM';setSetting('preset','CUSTOM');updatePresetButtons()}}
 for(const host of [$('#sheet-content'),$('#module-dock')]){host.addEventListener('click',handlePanelClick);host.addEventListener('input',handlePanelInput);
  host.addEventListener('change',e=>{if(e.target?.dataset?.slider==='speed')commitSpeedMix()})}
 $('#sheet-content').addEventListener('change',e=>{if(!e.target.hasAttribute('data-smart-playlist'))return;const name=e.target.value;if(!playlistStore.names().includes(name))return;selectedPlaylist=name;setSetting('smartPlaylist',name);if(smartMode==='playlist'){invalidateSmartFill();state.queue=retainManualQueue(state.queue);void maybeFillSmartQueue({force:true})}renderSheet()});
