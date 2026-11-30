@@ -75,6 +75,31 @@ import {settleAudioStart} from './lib/audio-start-deadline.js';
 const $=(selector)=>document.querySelector(selector);
 const app=$('#app-shell'), background=$('#gnarly-background'), audio=$('#player-audio'), visual=new FluidVisual($('#fluid-canvas'),{deferInit:true});
 const engine=new WebAudioEngine(audio);
+// Explicit URL opt-in; no default engine switch or persistent setting.
+const audioV2OptIn=new URLSearchParams(location.search).get('audio-v2')==='1';
+let audioV2Lab=null,audioV2Opening=false;
+function closeAudioV2Lab(restore=false){audioV2Lab?.dispose({restore});audioV2Lab=null}
+async function openAudioV2Experiment(){
+ if(!audioV2OptIn||audioV2Lab||audioV2Opening)return;
+ const track=state.current,selection=playbackSelection;
+ const file=track?.source==='local'&&track.file instanceof Blob?track.file:null;
+ const url=track?offlineAudio(track.id)||(track.source==='local'?track.url:null):null;
+ if(!track||(!file&&!url?.startsWith('blob:'))||state.audioState==='official'||state.micRecorder?.state==='recording'||state.micStream||pads.recording){toast('Engine 2.0: escolha um arquivo local/offline e encerre a gravação.');return}
+ audioV2Opening=true;const intent=playbackIntentEpoch;
+ try{
+  // Load the raw ESM path, preserving import.meta.url for the worklet module.
+  const {openAudioV2Lab}=await import(new URL('./lib/audio-v2/player-lab.js',document.baseURI).href);
+  if(state.current!==track||selection!==playbackSelection||intent!==playbackIntentEpoch)return;
+  const position=audio.currentTime||0,duration=audio.duration;
+  pause();
+  const isCurrent=()=>state.current===track&&selection===playbackSelection;
+  audioV2Lab=openAudioV2Lab({file,url,position,duration,settings:{speed:state.speed,pitch:state.pitch,bass:state.bass,reverb:state.reverb},isCurrent,
+   onClose:({position,restore})=>{audioV2Lab=null;if(restore&&audio.paused&&Number.isFinite(position)){try{audio.currentTime=position}catch{}updateProgress()}},
+   onResume:()=>{if(isCurrent())void play()}});
+ }catch(error){toast('Engine 2.0 indisponível. Use o player clássico.');console.warn('GNARLY audio-v2 lab',error?.message)}
+ finally{audioV2Opening=false}
+}
+
 const silentTailMonitor=new SilentTailMonitor();
 // Purely visual loading cue, deferred so instant cache hits never flash.
 const coverCharge=createCoverCharge({target:$('#player-section')});
@@ -588,7 +613,7 @@ function renderMusicModule(){return renderMusicPanel({
  stemLevels:stems.levels,stemStatus:state.stemStatus,stemModel:state.stemModel,
  demucsBusy:state.demucsBusy,demucsAvailable:state.demucsAvailable,stemLabels:STEM_LABELS,
   backgroundAudioSupported:isIOSWebKitAudioDevice(navigator),backgroundAudioEnabled:engine.nativeTransport
-})}
+})+(audioV2OptIn?'<div class="section-note"><button type="button" class="chip" data-audio-v2-open>Audio Engine 2.0 · laboratório</button><small> Áudio local/offline · experimental</small></div>':'')}
 function renderExportModule(){return `<p class="section-note">Crie uma imagem ou um Story de até 15 segundos com prévia, qualidade e proporção selecionáveis.</p><p role="status" data-export-feedback></p><div class="export-formats">${[['image','Imagem estática'],['video','Vídeo · Story de até 15 s'],['player-audio','Player com áudio'],['lyrics-audio','Letras com áudio'],['player-noaudio','Player sem áudio'],['lyrics-noaudio','Letras sem áudio']].map(([id,name])=>`<button data-export-format="${id}" class="export-option">${name}<small>${id==='image'?'PNG · visual atual':'Story · até 15 s'}</small></button>`).join('')}</div><div class="section-head">ESTILO</div><div class="chip-row">${['Clássica','Neon','Mono','Cinema','Máquina'].map(x=>`<button class="chip ${state.exportStyle===x?'selected':''}" data-export-style="${x}">${x}</button>`).join('')}</div>`}
 function renderModule(name){
  refreshStemSurface();
@@ -1523,6 +1548,7 @@ async function enrichSelectedTrack(track,knownDuration=0){
 }
 function selectTrack(track,autoplay=true,{fromQueue=false,fromHistory=false,tdrHandoff=false}={}){
  if(!track)return;
+ closeAudioV2Lab(false);
  closePublicationDialog();
  const selectedAt=performance.now();
  if(!fromHistory&&state.current?.id&&state.current.id!==track.id){
@@ -2076,6 +2102,7 @@ function watchPlayback(track,selection,phase='startup'){
 }
 
 async function play(){
+ closeAudioV2Lab(true);
  if(!state.current){openSheet('search');toast('Escolha uma música na Busca ou adicione seu áudio pelo botão +.');return;}
  if(state.audioState==='official'&&officialTrackId===state.current.id){
   $('#youtube-player-dialog').scrollIntoView?.({block:'center',behavior:'smooth'});
@@ -3599,7 +3626,7 @@ $('#sheet-content').addEventListener('keydown',e=>{
   if(next<0)$('#search-term')?.focus();else choices[next].focus();
  }
 });
-function handlePanelClick(e){const target=e.target.closest('button,[data-lyric-time]');if(!target)return;if(target.dataset.djPad!==undefined){if(e.detail===0)void pads.trigger(Number(target.dataset.djPad));return}if(target.dataset.djCommand){const c=target.dataset.djCommand;if(c==='loop')void pads.startLoop().catch(()=>toast('Não foi possível iniciar o áudio do loop.'));if(c==='record')void pads.setRecording(!pads.recording).catch(()=>toast('Não foi possível iniciar a gravação.'));if(c==='clear')pads.clearPattern();if(c==='refresh')void pads.prepareSong(state.current,{force:true});if(c==='midi')void pads.connectMIDI().then(ok=>{renderModule('performance');toast(ok?'Controlador MIDI conectado aos pads.':'Controlador MIDI indisponível. Os pads funcionam sem ele.')});if(c==='analyze-midi'){if(state.current?.source==='local'&&state.current.file)void analyzeMidi(state.current.file);else $('#dj-midi-import').click()}if(c==='cancel-midi'){invalidateMidiAnalysis();renderModule('performance')}if(c==='save-midi')exportEstimatedMidi();if(c==='map-midi'){const count=pads.applyNotePattern(midiAnalysis.notes);toast(count?`${count} passos da transcrição mapeados para pads. Toque Loop para ouvir os recortes.`:'Nenhuma nota válida para mapear.');renderModule('performance')}return}if(target.dataset.searchSuggest!==undefined){
+function handlePanelClick(e){const target=e.target.closest('button,[data-lyric-time]');if(!target)return;if(target.hasAttribute('data-audio-v2-open')){void openAudioV2Experiment();return}if(target.dataset.djPad!==undefined){if(e.detail===0)void pads.trigger(Number(target.dataset.djPad));return}if(target.dataset.djCommand){const c=target.dataset.djCommand;if(c==='loop')void pads.startLoop().catch(()=>toast('Não foi possível iniciar o áudio do loop.'));if(c==='record')void pads.setRecording(!pads.recording).catch(()=>toast('Não foi possível iniciar a gravação.'));if(c==='clear')pads.clearPattern();if(c==='refresh')void pads.prepareSong(state.current,{force:true});if(c==='midi')void pads.connectMIDI().then(ok=>{renderModule('performance');toast(ok?'Controlador MIDI conectado aos pads.':'Controlador MIDI indisponível. Os pads funcionam sem ele.')});if(c==='analyze-midi'){if(state.current?.source==='local'&&state.current.file)void analyzeMidi(state.current.file);else $('#dj-midi-import').click()}if(c==='cancel-midi'){invalidateMidiAnalysis();renderModule('performance')}if(c==='save-midi')exportEstimatedMidi();if(c==='map-midi'){const count=pads.applyNotePattern(midiAnalysis.notes);toast(count?`${count} passos da transcrição mapeados para pads. Toque Loop para ouvir os recortes.`:'Nenhuma nota válida para mapear.');renderModule('performance')}return}if(target.dataset.searchSuggest!==undefined){
   const query=target.dataset.searchSuggest;
   if(query) {const box=$('#search-term');if(box)box.value=query;void runSearch(query)}
   return;
@@ -4091,7 +4118,7 @@ async function runSearch(raw,{live=false}={}){
  if(delay)searchDebounce=setTimeout(()=>{searchDebounce=null;void fetchLiveSearch(page)},delay);
  else void fetchLiveSearch(page);
 }
-audio.addEventListener('play',()=>{if(state.userPaused){audio.pause();return}if(!state.current||audio.paused||audio.ended)return;updatePlayer()});audio.addEventListener('pause',()=>{lyricTransportSync.stop();engine.setTransportPaused(true);silentTailMonitor.cancelSilence();stems.pause();pads.stopLoop();playbackContinuity.resetClock();state.playing=false;if(state.userPaused||!['loading','recovering'].includes(state.audioState))coverCharge.hide();updatePlayer()});audio.addEventListener('timeupdate',()=>{
+audio.addEventListener('play',()=>{closeAudioV2Lab(false);if(state.userPaused){audio.pause();return}if(!state.current||audio.paused||audio.ended)return;updatePlayer()});audio.addEventListener('pause',()=>{lyricTransportSync.stop();engine.setTransportPaused(true);silentTailMonitor.cancelSilence();stems.pause();pads.stopLoop();playbackContinuity.resetClock();state.playing=false;if(state.userPaused||!['loading','recovering'].includes(state.audioState))coverCharge.hide();updatePlayer()});audio.addEventListener('timeupdate',()=>{
  const possiblyInflated=activeTimeline().inflated;
  // Never create/attach a WebAudio graph for this diagnosis. When native
  // playback owns the element (especially iOS), silence is UNOBSERVABLE.
@@ -4282,7 +4309,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden){playbackCo
   void engine.resume().catch(()=>{});
 }syncSystemPlayback(true);});
 window.addEventListener('storage',event=>{if(event.key===MEMORY_KEY){listeningMemory.refresh();if(state.sheet==='search'||state.sheet==='queue')renderSheet();}});
-window.addEventListener('beforeunload',()=>{coverCharge.destroy();playbackStallGuard.clear();lyricTransportSync.stop();karaokeStage.destroy();fontPreviewObserver?.disconnect();midiAnalysis.abort?.abort();lyricsAIController?.abort();metadataAbort?.abort();pads.destroy();state.micRecorder?.state==='recording'&&state.micRecorder.stop();state.micStream?.getTracks()?.forEach(x=>x.stop());state.demucsAbort?.abort();stems.clear();for(const url of offlineURLs.values())URL.revokeObjectURL(url);if(state.backgroundURL)URL.revokeObjectURL(state.backgroundURL);if(ipodSkinURL)URL.revokeObjectURL(ipodSkinURL)});
+window.addEventListener('beforeunload',()=>{closeAudioV2Lab(false);coverCharge.destroy();playbackStallGuard.clear();lyricTransportSync.stop();karaokeStage.destroy();fontPreviewObserver?.disconnect();midiAnalysis.abort?.abort();lyricsAIController?.abort();metadataAbort?.abort();pads.destroy();state.micRecorder?.state==='recording'&&state.micRecorder.stop();state.micStream?.getTracks()?.forEach(x=>x.stop());state.demucsAbort?.abort();stems.clear();for(const url of offlineURLs.values())URL.revokeObjectURL(url);if(state.backgroundURL)URL.revokeObjectURL(state.backgroundURL);if(ipodSkinURL)URL.revokeObjectURL(ipodSkinURL)});
 applyPlayerSurfaceMode(state.playerSurfaceMode,{persist:false});updatePlayer();applyPanelVisibility();
 void hydrateIPodSkin();
 void restoreOfflineLibrary();
