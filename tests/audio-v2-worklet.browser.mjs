@@ -84,7 +84,22 @@ try{
      await push();await push();await wait(180);
      const stream={initial,stalled,frozen,recovered,seekPosition,staleRejected,afterSeek:engine.snapshot.position,capacityFrames:engine.snapshot.capacityFrames,duration:engine.snapshot.duration};
      await engine.pause();
-     return {results,stretch,combined,paused:paused.position,peakPaused,sought,resumed,stream};
+     await engine.setSpeed(.8);await engine.setEffects(0,0);await engine.setPreservePitch(true);
+     await engine.beginStemStream({sourceRate:sr,totalFrames:sr*4,capacitySeconds:2});
+     const supply=async()=>{
+      const s=engine.snapshot,count=Math.min(sr/2,s.freeFrames,s.totalFrames-s.nextFrame);
+      if(count<=0)return;
+      const channels=Array.from({length:8},(_,ch)=>Float32Array.from({length:count},(_,i)=>.12*Math.sin(2*Math.PI*[220,330,440,550][ch>>1]*(s.nextFrame+i)/sr)));
+      await engine.appendPCM(s.streamEpoch,s.nextFrame,channels);
+     };
+     for(let i=0;i<4;i++)await supply();
+     await engine.play();await wait(300);const initialMeters=engine.snapshot.stemRMS;
+     await engine.setStemLevel('vocals',0);await wait(450);
+     const mutedMeters=engine.snapshot.stemRMS,stemPosition=engine.snapshot.position;
+     await engine.setStemLevel('bass',2);await wait(250);
+     const stem={initialMeters,mutedMeters,stemPosition,afterGain:engine.snapshot.position,levels:engine.snapshot.stemLevels,underruns:engine.snapshot.underruns,capacity:engine.snapshot.capacityFrames,stems:engine.snapshot.stems};
+     await engine.pause();
+     return {results,stretch,combined,paused:paused.position,peakPaused,sought,resumed,stream,stem};
     }finally{engine.close();await ctx.close()}
    })();
   };
@@ -103,5 +118,9 @@ try{
  assert.equal(q.stalled.buffering,true);assert.equal(q.stalled.underruns,1);assert.ok(q.stalled.position>0&&q.stalled.position<.5);
  assert.equal(q.frozen,q.stalled.position);assert.ok(q.recovered>q.frozen);assert.equal(q.seekPosition,1.5);
  assert.ok(q.staleRejected);assert.ok(q.afterSeek>1.5);assert.equal(q.capacityFrames,48000);assert.equal(q.duration,3);
- console.log('GNARLY v0.5 real AudioWorklet, muted device output',JSON.stringify(data));
+ const m=data.stem;
+ assert.equal(m.stems,true);assert.ok(m.initialMeters.every(x=>x>.02),JSON.stringify(m));
+ assert.ok(m.mutedMeters[0]<.004&&m.mutedMeters.slice(1).every(x=>x>.02),JSON.stringify(m));
+ assert.equal(m.levels[2],2);assert.ok(m.afterGain>m.stemPosition);assert.equal(m.underruns,0);assert.equal(m.capacity,96000);
+ console.log('GNARLY v0.6 real AudioWorklet, muted device output',JSON.stringify(data));
 }finally{await browser.close()}
