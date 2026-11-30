@@ -2520,7 +2520,18 @@ function resumePlayerAudio(){
 }
 function applyPreset(id){
  const v=musicalPreset(id);if(!v)return;
- if(v2Snapshot()){audioV2Lab.setControls({speed:v.speed,pitch:v.pitch,reverb:v.reverb,...(id==='ORIGINAL'?{bass:0}:{})});return}
+ if(v2Snapshot()){
+  const values={speed:v.speed,pitch:v.pitch,reverb:v.reverb,...(id==='ORIGINAL'?{bass:0}:{})};
+  audioV2Lab.setControls(values);
+  for(const el of document.querySelectorAll('[data-slider]')){
+   const key=el.dataset.slider;if(!Number.isFinite(values[key]))continue;
+   el.value=String(values[key]);el.style.setProperty('--mix-fill',((Number(el.value)-Number(el.min))/(Number(el.max)-Number(el.min))*100)+'%');
+   const out=el.closest('.music-parameter')?.querySelector('output');if(out)out.textContent=mixerValue(key,Number(el.value));
+  }
+  for(const el of document.querySelectorAll('#pitch-check'))el.checked=!!v.pitch;
+  for(const button of document.querySelectorAll('[data-preset]')){const selected=button.dataset.preset===id;button.classList.toggle('active',selected);button.setAttribute('aria-pressed',String(selected))}
+  return
+ }
  flushEffectSettings();
  state.preset=id;state.speed=v.speed;state.reverb=v.reverb;state.pitch=v.pitch;
  if(id==='ORIGINAL'){state.bass=0;engine.setBass(0);setSetting('bass',0)}
