@@ -2082,6 +2082,7 @@ async function play(){
   return;
  }
  if(recoveryOperation)return recoveryOperation;
+ if(engine.outputFault)engine.acknowledgeOutputFault();
  const track=state.current,selection=playbackSelection,epoch=playbackIntentEpoch;
  if(playStartOperation?.selection===selection&&playStartOperation.epoch===epoch)
   return playStartOperation.promise;
@@ -2481,6 +2482,7 @@ function applyPreset(id){
  const v=musicalPreset(id);if(!v)return;
  flushEffectSettings();
  state.preset=id;state.speed=v.speed;state.reverb=v.reverb;state.pitch=v.pitch;
+ if(id==='ORIGINAL'){state.bass=0;engine.setBass(0);setSetting('bass',0)}
  commitSpeedMix();engine.setReverb(v.reverb);
  for(const key of ['speed','reverb','pitch','preset'])
   setSetting(key,key==='pitch'?(state.pitch?'yes':'no'):state[key]);
@@ -2489,6 +2491,14 @@ function applyPreset(id){
  if(stems.ready)stems.sync();
  toast(id==='ORIGINAL'?'Som original restaurado':id+' ativado');
 }
+// Independent from animation/theme cadence. Never retry audio automatically
+// after a potentially unsafe output. Pause first, then clear saved effects.
+setInterval(()=>{
+ if(document.hidden||!state.playing||state.audioState!=='playing')return;
+ if(!engine.inspectOutput(performance.now()))return;
+ pause();applyPreset('ORIGINAL');
+ toast('Áudio pausado por proteção. Efeitos zerados. Pressione Play para retomar.');
+},180);
 function updatePresetButtons(){document.querySelectorAll('[data-preset]').forEach(b=>{const selected=b.dataset.preset===state.preset;b.classList.toggle('active',selected);b.setAttribute('aria-pressed',String(selected))})}
 // A visible, separate, official provider surface. YouTube audio is never
 // piped through GNARLY's mixing, stems, visual signal or offline download.
