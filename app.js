@@ -1,3 +1,4 @@
+import {sha256} from './lib/guardian-progressive.js';
 import {invitation} from './lib/guardian-remote.js';
 import {guardianDirectory} from './lib/guardian-directory.js';
 import {FluidVisual,PALETTES} from './lib/visual-engine.js';
@@ -83,6 +84,24 @@ const guardianGrant=invitation(location.hash);
 const audioV2OptIn=new URLSearchParams(location.search).get('audio-v2')==='1'||Boolean(guardianGrant);
 let guardianFolder=null,savedGuardian=null,guardianAttempt=-1;
 if(guardianGrant)history.replaceState(history.state,'',location.pathname+location.search);
+function queuedStemHint(signal){
+ let previous=null,hint=null;
+ return ()=>{
+  const next=state.queue[0];
+  const url=next && next.id!==state.current?.id && offlineAudio(next.id);
+  if(!url || !url.startsWith('blob:') || !v2Snapshot()?.playing || v2Snapshot().buffering ||
+     v2Snapshot().position<5 || document.hidden)return null;
+  if(previous!==url){
+   previous=url;hint=null;
+   void fetch(url,{signal}).then(r=>r.blob()).then(async blob=>{
+    if(blob.size>35*1024*1024 || !blob.size)return;
+    const hash=await sha256(await blob.arrayBuffer());
+    if(previous===url && !signal.aborted)hint={hash,bytes:blob.size};
+   }).catch(()=>{});
+  }
+  return hint;
+ };
+}
 async function pairGuardian(){
  if(!window.showDirectoryPicker)throw Error('Use o convite Guardian no celular.');
 
@@ -126,7 +145,7 @@ async function openAudioV2Experiment(automatic=false){
   const position=audio.currentTime||0,duration=audio.duration;
   if(!automatic)pause();
   const isCurrent=()=>state.current===track&&selection===playbackSelection;
-  audioV2Lab=openAudioV2Lab({file,url,position,duration,guardian:guardianGrant?{grant:guardianGrant}:guardianFolder?{dir:guardianFolder}:null,pairGuardian:window.showDirectoryPicker?pairGuardian:null,
+  audioV2Lab=openAudioV2Lab({file,url,position,duration,queuedStemHint,guardian:guardianGrant?{grant:guardianGrant}:guardianFolder?{dir:guardianFolder}:null,pairGuardian:window.showDirectoryPicker?pairGuardian:null,
    handoff:automatic?{position:()=>audio.currentTime,playing:()=>!audio.paused&&!audio.ended,pause:()=>{audio.pause();stems.pause();}}:null,settings:{speed:state.speed,pitch:state.pitch,bass:state.bass,reverb:state.reverb},isCurrent,
    onClose:({position,restore})=>{audioV2Lab=null;delete $('#play-button').dataset.v2Icon;if(restore&&audio.paused&&Number.isFinite(position)){try{audio.currentTime=position}catch{}updateProgress();syncLyrics();updatePlayer()}},
    onSnapshot:refreshV2Display,
