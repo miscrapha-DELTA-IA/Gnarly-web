@@ -356,3 +356,18 @@ test('RC1 diagnostics omit source paths, identifiers and audio data',()=>{
  const r=localPlaybackReport({snapshot:{duration:12,position:4,targetRate:1.5,underruns:0,url:'blob:private',trackId:'secret'},startMs:10,firstMs:200,elapsedMs:800,sourceKind:'wav_progressive',contextRate:48000});
  assert.equal(r.startupMs,190);assert.equal(r.position,4);assert.equal(r.version,'2.0.0-rc.1');assert.ok(!JSON.stringify(r).includes('private')&&!JSON.stringify(r).includes('secret'));
 });
+
+test('RC2 applies combined controls atomically and reaches new tape speed within 12ms',()=>{
+ const sr=48000,t=new PCMTransport(sr);t.load([buffer(96000)],sr);t.play();
+ const values={speed:2,mode:'tape',semitones:0,bassDB:12,reverb:.5};
+ t.setControls(values);
+ assert.equal(t.targetRate,2);assert.equal(t.dsp.bassDB,12);assert.equal(t.dsp.reverb,.5);
+ const n=Math.round(sr*.012),out=new Float32Array(n);t.render([out]);
+ assert.equal(t.rate,2);assert.ok(t.currentTime>.012&&t.currentTime<.024);
+ assert.throws(()=>t.setControls({...values,speed:.8,reverb:2}));assert.equal(t.targetRate,2);
+ for(let i=0;i<100;i++){
+  t.setControls({...values,speed:i%2?.8:1.5,bassDB:i%2?0:12,reverb:i%2?0:.5});
+  t.render([out]);assert.equal(t.rate,t.targetRate);assert.ok(out.every(x=>Number.isFinite(x)&&Math.abs(x)<=DSP_HEADROOM+1e-6));
+ }
+ assert.equal(t.duration,2);
+});
