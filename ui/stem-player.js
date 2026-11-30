@@ -22,7 +22,7 @@ export function createStemPlayer(root,{getState,onLevel,onPlay,onColor,onTheme,s
  const leds=rails.map(rail=>[...rail.querySelectorAll('i')]);
  const reduced=typeof matchMedia==='function'?matchMedia('(prefers-reduced-motion: reduce)'):null;
  const setVar=(el,key,value)=>{const text=String(value);if(el.style.getPropertyValue(key)!==text)el.style.setProperty(key,text)};
- const canMeter=()=>{const s=getState();return s.ready&&s.playing&&!s.official&&!s.busy&&!document.hidden&&!root.closest('[hidden]')&&!reduced?.matches};
+ const canMeter=()=>{const s=getState();return s.ready&&s.playing&&!s.official&&(!s.busy||s.progressive)&&!document.hidden&&!root.closest('[hidden]')&&!reduced?.matches};
  function paintActivity(values={}){
   for(let j=0;j<rails.length;j++){
    const rail=rails[j],signal=Math.round(clampStemLevel(values[rail.dataset.stemRail])*40)/40;
@@ -35,9 +35,9 @@ export function createStemPlayer(root,{getState,onLevel,onPlay,onColor,onTheme,s
  function updateMeter(){if(!canMeter()){if(meterTimer!==null||root.hasAttribute('data-meter-active'))stopMeter();return}if(meterTimer===null)tickMeter()}
  document.addEventListener('visibilitychange',updateMeter);
  reduced?.addEventListener?.('change',updateMeter);
- const enabled=()=>{const s=getState();return s.ready&&!s.official&&!s.busy};
+ const enabled=()=>{const s=getState();return (s.ready||s.busy)&&!s.official};
  function sync(){
-  const s=getState(),ready=s.ready&&!s.official&&!s.busy;
+  const s=getState(),ready=(s.ready||s.busy)&&!s.official;
   for(const rail of rails){
    const level=ready?clampStemLevel(s.levels[rail.dataset.stemRail]):0;
    const available=String(!ready),value=String(Math.round(level*100));
@@ -50,7 +50,7 @@ export function createStemPlayer(root,{getState,onLevel,onPlay,onColor,onTheme,s
   center.querySelector('use').setAttribute('href',playing?'#i-pause':'#i-play');
   center.setAttribute('aria-label',s.preparing?'Cancelar preparação':s.playing?'Pausar':'Reproduzir');
   center.setAttribute('aria-busy',String(!!s.preparing));
-  const message=s.official?'Stems exigem áudio nativo.':s.busy?'Preparando quatro fontes…':s.ready?'': 'Áudio original · stems indisponíveis.';
+  const message=s.official?'Stems exigem áudio nativo.':s.status?s.status:s.ready?'': 'Áudio original · stems indisponíveis.';
   if(status.textContent!==message)status.textContent=message;
   updateMeter();
  }
