@@ -52,6 +52,7 @@ import {transcribeMidiFile,PITCH_FILE_LIMIT} from './lib/audio-midi-transcriber.
 import {validateNotes,harmonySummary,notesToMidi} from './lib/music-note-intelligence.js';
 import {renderAppInstallGuide,installModeFromBrowser,installPlatform} from './lib/app-install.js';
 import {demucsStatus,prepareDemucsAudio,separateWithBestModel} from './lib/demucs-cloud.js';
+import {stemSourceHash,readCloudStemCache,saveCloudStemCache} from './lib/cloud-stem-cache.js';
 import {renderMusicPanel,mixerValue} from './ui/music-panel.js';
 import {createDisplayStore,renderDisplayPanel} from './ui/display-panel.js';
 import {deviceLayout,themeAccent,attachEyeGestures,OFFICIAL_SUPPORT_URL} from './lib/responsive-shell.js';
@@ -2870,18 +2871,26 @@ async function startDemucs(){
  const ac=new AbortController();state.demucsAbort=ac;state.demucsBusy=true;
  const current=state.current, update=s=>{if(state.current!==current)return;state.stemStatus=s;refreshStemSurface();if(isModuleOpen('controls')&&state.musicTab==='stems')renderModule('controls')};
  try{
-  update('Verificando modelo e cota GPU…');
-  const status=await demucsStatus();
-  state.demucsChecked=true;state.demucsAvailable=status.ready;
-  if(!status.ready)throw Error(status.enabled&&!status.provider_available?'O serviço gratuito de separação está temporariamente indisponível.':'Nenhuma GPU de separação autorizada está ativa.');
-  if(!confirm('Separar em 4 fontes com '+status.providerName+'? O áudio será enviado para um Space externo do Hugging Face, sujeito a filas e cotas. Continue apenas se tem autorização para processar esta música.')){update('Separação cancelada.');return;}
+  update('Procurando separação salva neste dispositivo…');
   const source=await prepareDemucsAudio(current,audio,{signal:ac.signal});
-  if(state.current!==current)throw Error('Faixa trocada; separação cancelada.');
-  const result=await separateWithBestModel({...source,status,signal:ac.signal,onStatus:update});
-  if(state.current!==current)throw Error('Faixa trocada; resultado descartado.');
-  update('Conectando 4 fontes ao mixer…');
+  const hash=await stemSourceHash(source.blob);
+  if(state.current!==current||ac.signal.aborted)return;
+  let result=await readCloudStemCache(hash),cached=!!result;
+  if(state.current!==current||ac.signal.aborted)return;
+  if(!result){
+   update('Verificando modelo e cota GPU…');
+   const status=await demucsStatus();if(state.current!==current||ac.signal.aborted)return;
+   state.demucsChecked=true;state.demucsAvailable=status.ready;
+   if(!status.ready)throw Error(status.enabled&&!status.provider_available?'O serviço gratuito de separação está temporariamente indisponível.':'Nenhuma GPU de separação autorizada está ativa.');
+   if(!confirm('Separar em 4 fontes com '+status.providerName+'? O áudio será enviado para um Space externo do Hugging Face, sujeito a filas e cotas. Continue apenas se tem autorização para processar esta música.')){update('Separação cancelada.');return;}
+   result=await separateWithBestModel({...source,status,signal:ac.signal,onStatus:update});
+   // Cache even if the user changed track after all four files arrived.
+   void saveCloudStemCache(hash,result);
+  }
+  if(state.current!==current||ac.signal.aborted)return;
+  update(cached?'Restaurando 4 fontes do cache local, sem GPU…':'Conectando 4 fontes ao mixer…');
   const loaded=await stems.load(result.files);if(state.current!==current||ac.signal.aborted)return;if(!loaded)throw Error('Não foi possível iniciar as quatro fontes. Áudio original preservado.');state.stemModel=result.model;
-  update(result.model+' pronto · Voz, Bateria, Baixo e Outros independentes.');
+  update(result.model+' pronto · Voz, Bateria, Baixo e Outros independentes.'+(cached?' · Cache local, sem nova cota.':''));
   toast('Stems '+result.model+' prontos.');
  }catch(e){update(e?.name==='AbortError'?'A solicitação foi cancelada (a GPU pode continuar processando na fila).':e.message||'Não foi possível separar esta música.');}
  finally{state.demucsBusy=false;state.demucsAbort=null;refreshStemSurface();if(isModuleOpen('controls'))renderModule('controls')}
