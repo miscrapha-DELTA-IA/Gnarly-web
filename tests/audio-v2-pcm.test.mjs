@@ -232,3 +232,68 @@ test('v0.5 feeder discards stale reads after seek and appends only current-gener
  },{signal:controller.signal});
  assert.deepEqual(calls,[1,2]);assert.deepEqual(writes,[{epoch:2,startFrame:3000,count:2000}]);
 });
+
+import {GuardianStemReader,GUARDIAN_RATE,GUARDIAN_SEGMENT_FRAMES} from '../lib/audio-v2/guardian-stem-reader.js';
+import {STEM_ORDER} from '../lib/audio-v2/pcm-transport.js';
+import {createHash} from 'node:crypto';
+test('v0.6 four stereo stems use one clock, common grain decisions and independent meters',()=>{
+ const sr=48000,n=sr*3;
+ const source=Array.from({length:8},(_,ch)=>Float32Array.from({length:n},(_,i)=>.12*(ch%2?-1:1)*Math.sin(i*2*Math.PI*[220,330,440,550][ch>>1]/sr)));
+ const t=new PCMTransport(sr);
+ t.beginStream({sourceRate:sr,totalFrames:n,channelCount:8,layout:'stems',capacitySeconds:1},buildSincTable(sr,sr));
+ t.setRate(.8);t.setPitchMode('stretch');t.play();appendFixture(t,source);appendFixture(t,source);
+ const l=new Float32Array(256),r=new Float32Array(256);
+ const render=blocks=>{for(let j=0;j<blocks;j++){
+  if(t.ring.free>=12000||n-t.ring.end<=t.ring.free)appendFixture(t,source);
+  t.render([l,r]);assert.ok(l.every((x,i)=>Number.isFinite(x)&&Math.abs(x+r[i])<1e-6&&Math.abs(x)<=DSP_HEADROOM+1e-6));
+ }};
+ render(80);assert.ok(t.stemMeter.every(v=>v>.001));assert.equal(t.underruns,0);
+ const pos=t.position;const before=t.stemMeter[0];
+ t.setStemLevel('vocal',0);render(80);
+ assert.ok(Math.abs(t.position-pos-80*256*.8)<1e-7);
+ assert.ok(t.stemMeter[0]<before*.002);assert.ok(t.stemMeter.slice(1).every(v=>v>.001));
+ t.setStemLevel('bass',2);render(20);
+ const epoch=t.streamEpoch;t.seek(2);assert.throws(()=>t.appendPCM(epoch,t.ring.end,source.map(c=>c.subarray(0,128))));
+ appendFixture(t,source);appendFixture(t,source);render(20);assert.ok(t.currentTime>2);
+ assert.equal(t.duration,3);assert.throws(()=>t.setStemLevel('unknown',1));assert.throws(()=>t.setStemLevel('bass',3));
+ console.log('v0.6 stem sync',JSON.stringify({underruns:t.underruns,capacityBytes:t.ring.capacity*8*4,meters:Array.from(t.stemMeter,x=>Math.sqrt(x))}));
+});
+test('v0.6 stem mixer sum is sample-identical to a pre-summed source in tape mode',()=>{
+ const sr=48000,n=sr,stems=Array.from({length:8},(_,ch)=>Float32Array.from({length:n},(_,i)=>.08*Math.sin(i*2*Math.PI*(200+ch*37)/sr)));
+ const mix=[0,1].map(ch=>Float32Array.from({length:n},(_,i)=>stems[ch][i]+stems[ch+2][i]+stems[ch+4][i]+stems[ch+6][i]));
+ const t=new PCMTransport(sr),ref=new PCMTransport(sr);
+ t.beginStream({sourceRate:sr,totalFrames:n,channelCount:8,layout:'stems',capacitySeconds:1},buildSincTable(sr,sr));
+ ref.load(mix,sr);appendFixture(t,stems);appendFixture(t,stems);
+ for(const p of [t,ref]){p.setRate(1.25);p.setEffects(10,.5);p.play()}
+ const l=new Float32Array(256),r=new Float32Array(256),a=new Float32Array(256),b=new Float32Array(256);
+ let error=0;
+ while(!t.ended){t.render([l,r]);ref.render([a,b]);for(let i=0;i<256;i++)error=Math.max(error,Math.abs(l[i]-a[i]),Math.abs(r[i]-b[i]))}
+ assert.equal(t.position,ref.position);assert.ok(error<1e-6);console.log('v0.6 pre-summed parity max error',error);
+});
+test('v0.6 Guardian adapter validates hash, source identity, exact frames, scale and boundary reads',async()=>{
+ const sourceHash='a'.repeat(64),totalFrames=GUARDIAN_SEGMENT_FRAMES+1000;
+ let invalid='',reads=0;
+ const readSegment=async({index})=>{
+  reads++;const frames=Math.min(GUARDIAN_SEGMENT_FRAMES,totalFrames-index*GUARDIAN_SEGMENT_FRAMES);
+  const files=STEM_ORDER.map((_,i)=>new Uint8Array([index,i]).buffer);
+  const sha=Object.fromEntries(STEM_ORDER.map((k,i)=>[k,createHash('sha256').update(new Uint8Array(files[i])).digest('hex')]));
+  if(invalid==='hash')sha.vocals='0'.repeat(64);
+  return {sourceHash:invalid==='identity'?'b'.repeat(64):sourceHash,meta:{index,start:index*GUARDIAN_SEGMENT_FRAMES,frames,scale:invalid==='scale'?100:2,sha},files};
+ };
+ const decode=async bytes=>{
+  const [index,k]=new Uint8Array(bytes),length=Math.min(GUARDIAN_SEGMENT_FRAMES,totalFrames-index*GUARDIAN_SEGMENT_FRAMES);
+  return {sampleRate:GUARDIAN_RATE,numberOfChannels:2,length:invalid==='length'?length-1:length,getChannelData:ch=>new Float32Array(length).fill((k+1)*.02+index*.1+ch*.005)};
+ };
+ const reader=new GuardianStemReader({sourceHash,totalFrames,readSegment,decode});
+ const req={sourceRate:GUARDIAN_RATE,channelCount:8,startFrame:GUARDIAN_SEGMENT_FRAMES-10,frameCount:20};
+ const result=await reader.read(req);assert.equal(reads,2);assert.equal(result.length,8);
+ assert.ok(Math.abs(result[0][0]-.04)<1e-6&&Math.abs(result[0][10]-.24)<1e-6);
+ assert.ok(Math.abs(result[7][0]-.17)<1e-6&&Math.abs(result[7][10]-.37)<1e-6);
+ await reader.read({...req,startFrame:GUARDIAN_SEGMENT_FRAMES,frameCount:10});assert.equal(reads,2);
+ for(const problem of ['hash','identity','scale','length']){
+  invalid=problem;reader.cached=null;
+  await assert.rejects(reader.read({...req,startFrame:0,frameCount:10}));
+ }
+ assert.throws(()=>streamFormat({sourceRate:48000,channelCount:8,totalFrames:100}));
+ assert.throws(()=>streamFormat({sourceRate:192000,channelCount:8,layout:'stems',totalFrames:100,capacitySeconds:8}));
+});
