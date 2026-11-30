@@ -1,3 +1,5 @@
+import {invitation} from './lib/guardian-remote.js';
+import {guardianDirectory} from './lib/guardian-directory.js';
 import {FluidVisual,PALETTES} from './lib/visual-engine.js';
 import {WebAudioEngine,isIOSWebKitAudioDevice} from './lib/audio-engine.js';
 import {parseLRC,lyricIndex} from './lib/lrc.js';
@@ -77,7 +79,27 @@ const $=(selector)=>document.querySelector(selector);
 const app=$('#app-shell'), background=$('#gnarly-background'), audio=$('#player-audio'), visual=new FluidVisual($('#fluid-canvas'),{deferInit:true});
 const engine=new WebAudioEngine(audio);
 // Explicit URL opt-in; no default engine switch or persistent setting.
-const audioV2OptIn=new URLSearchParams(location.search).get('audio-v2')==='1';
+const guardianGrant=invitation(location.hash);
+const audioV2OptIn=new URLSearchParams(location.search).get('audio-v2')==='1'||Boolean(guardianGrant);
+let guardianFolder=null,savedGuardian=null,guardianAttempt=-1;
+if(guardianGrant)history.replaceState(history.state,'',location.pathname+location.search);
+async function pairGuardian(){
+ if(!window.showDirectoryPicker)throw Error('Use o convite Guardian no celular.');
+
+ let folder=savedGuardian;
+ if(!folder||await folder.requestPermission({mode:'readwrite'})!=='granted')folder=await window.showDirectoryPicker({mode:'readwrite'});
+ const beat=JSON.parse(await (await (await folder.getFileHandle('guardian.json')).getFile()).text());
+ if(beat.protocol!==1||!Number.isFinite(beat.time)||Math.abs(Date.now()/1000-beat.time)>10)throw Error('Guardian offline ou pasta incorreta.');
+ savedGuardian=guardianFolder=folder;await guardianDirectory(folder).catch(()=>{});
+ return {dir:folder};
+}
+if(audioV2OptIn && window.showDirectoryPicker)void guardianDirectory().then(async folder=>{
+ savedGuardian=folder;if(folder&&await folder.queryPermission({mode:'readwrite'})==='granted'){guardianFolder=folder;scheduleGuardianV2()}
+}).catch(()=>{});
+function scheduleGuardianV2(){
+ if(!audioV2OptIn||(!guardianFolder&&!guardianGrant)||audioV2Lab||audioV2Opening||audio.paused||state.playerSurfaceMode!=='stem'||guardianAttempt===playbackSelection)return;
+ guardianAttempt=playbackSelection;void openAudioV2Experiment(true);
+}
 let audioV2Lab=null,audioV2Opening=false;
 const v2Snapshot=()=>audioV2Lab?.snapshot??null;
 const displayPlaybackTime=()=>v2Snapshot()?.position??(Number(audio.currentTime)||0);
@@ -86,10 +108,10 @@ function refreshV2Display(snapshot){
  const button=$('#play-button'),kind=snapshot.playing?'pause':'play';
  if(button.dataset.v2Icon!==kind){button.dataset.v2Icon=kind;button.innerHTML=svg(kind);button.setAttribute('aria-label',snapshot.playing?'Pausar':'Reproduzir')}
  if(button.getAttribute('aria-busy')!==String(snapshot.buffering))button.setAttribute('aria-busy',String(snapshot.buffering));
- updateProgress();syncLyrics({precise:true});
+ refreshStemSurface();updateProgress();syncLyrics({precise:true});
 }
 function closeAudioV2Lab(restore=false){audioV2Lab?.dispose({restore});audioV2Lab=null;delete $('#play-button').dataset.v2Icon;const slider=$('#seek-slider');if(slider)delete slider.dataset.v2Seeking}
-async function openAudioV2Experiment(){
+async function openAudioV2Experiment(automatic=false){
  if(!audioV2OptIn||audioV2Opening)return;
  if(audioV2Lab){audioV2Lab.show();return}
  const track=state.current,selection=playbackSelection;
@@ -102,9 +124,10 @@ async function openAudioV2Experiment(){
   const {openAudioV2Lab}=await import(new URL('./lib/audio-v2/player-lab.js',document.baseURI).href);
   if(state.current!==track||selection!==playbackSelection||intent!==playbackIntentEpoch)return;
   const position=audio.currentTime||0,duration=audio.duration;
-  pause();
+  if(!automatic)pause();
   const isCurrent=()=>state.current===track&&selection===playbackSelection;
-  audioV2Lab=openAudioV2Lab({file,url,position,duration,settings:{speed:state.speed,pitch:state.pitch,bass:state.bass,reverb:state.reverb},isCurrent,
+  audioV2Lab=openAudioV2Lab({file,url,position,duration,guardian:guardianGrant?{grant:guardianGrant}:guardianFolder?{dir:guardianFolder}:null,pairGuardian:window.showDirectoryPicker?pairGuardian:null,
+   handoff:automatic?{position:()=>audio.currentTime,playing:()=>!audio.paused&&!audio.ended,pause:()=>{audio.pause();stems.pause();}}:null,settings:{speed:state.speed,pitch:state.pitch,bass:state.bass,reverb:state.reverb},isCurrent,
    onClose:({position,restore})=>{audioV2Lab=null;delete $('#play-button').dataset.v2Icon;if(restore&&audio.paused&&Number.isFinite(position)){try{audio.currentTime=position}catch{}updateProgress();syncLyrics();updatePlayer()}},
    onSnapshot:refreshV2Display,
    onResume:()=>{if(isCurrent())void play()}});
@@ -484,7 +507,7 @@ function signalPlaybackMetric(event,code=0){
 }
 const state={
   tracks:[],queue:[],current:null,playing:false,searchResults:[],searchTerm:'',
-  playerSurfaceMode:normalizePlayerSurfaceMode(getSetting('playerSurfaceMode','turbulent')),
+  playerSurfaceMode:guardianGrant?'stem':normalizePlayerSurfaceMode(getSetting('playerSurfaceMode','turbulent')),
   theme:getSetting('theme','ACID'),reaction:getSetting('reaction','FLUIDO'),experience:getSetting('experience','original'),previousTheme:getSetting('previousTheme','ACID'),visualTab:'theme',
   gnarly2LockColors:getSetting('gnarly2LockColors','no')==='yes',
   gnarly2LockExperience:getSetting('gnarly2LockExperience','no')==='yes',
@@ -627,7 +650,7 @@ function renderMusicModule(){return renderMusicPanel({
  stemLevels:stems.levels,stemStatus:state.stemStatus,stemModel:state.stemModel,
  demucsBusy:state.demucsBusy,demucsAvailable:state.demucsAvailable,stemLabels:STEM_LABELS,
   backgroundAudioSupported:isIOSWebKitAudioDevice(navigator),backgroundAudioEnabled:engine.nativeTransport
-})+(audioV2OptIn?'<div class="section-note"><button type="button" class="chip" data-audio-v2-open>Audio Engine 2.0 · laboratório</button><small> Áudio local/offline · experimental</small></div>':'')}
+})+(audioV2OptIn?'<div class="section-note"><button type="button" class="chip" data-guardian-v2-pair>Conectar Guardian local</button><button type="button" class="chip" data-audio-v2-open>Audio Engine 2.0 · laboratório</button><small> Áudio local/offline · experimental</small></div>':'')}
 function renderExportModule(){return `<p class="section-note">Crie uma imagem ou um Story de até 15 segundos com prévia, qualidade e proporção selecionáveis.</p><p role="status" data-export-feedback></p><div class="export-formats">${[['image','Imagem estática'],['video','Vídeo · Story de até 15 s'],['player-audio','Player com áudio'],['lyrics-audio','Letras com áudio'],['player-noaudio','Player sem áudio'],['lyrics-noaudio','Letras sem áudio']].map(([id,name])=>`<button data-export-format="${id}" class="export-option">${name}<small>${id==='image'?'PNG · visual atual':'Story · até 15 s'}</small></button>`).join('')}</div><div class="section-head">ESTILO</div><div class="chip-row">${['Clássica','Neon','Mono','Cinema','Máquina'].map(x=>`<button class="chip ${state.exportStyle===x?'selected':''}" data-export-style="${x}">${x}</button>`).join('')}</div>`}
 function renderModule(name){
  refreshStemSurface();
@@ -1078,10 +1101,12 @@ function initializeStemSurface(){
  if(stemSurface)return;
  const root=$('#stem-player-device');
  stemSurface=createStemPlayer(root,{
-  getState:()=>({ready:stems.ready,levels:stems.levels,playing:state.playing,preparing:isAwaitingInitialAudio(),busy:state.demucsBusy,official:state.audioState==='official'}),
+  sampleActivity:()=>Object.fromEntries(['vocal','drums','bass','other'].map((k,i)=>[k,v2Snapshot()?.stemRMS?.[i]||0])),
+  getState:()=>v2Snapshot()?.stems?{ready:v2Snapshot().guardianWet,playing:v2Snapshot().playing,progressive:true,levels:Object.fromEntries(['vocal','drums','bass','other'].map((k,i)=>[k,v2Snapshot().stemLevels[i]]))}:({ready:stems.ready,levels:stems.levels,playing:state.playing,preparing:isAwaitingInitialAudio(),busy:state.demucsBusy,official:state.audioState==='official'}),
   onPlay:toggleFirstPlay,
   onSetup:()=>handleCommand('go-stems'),
   onLevel:(kind,value)=>{
+   if(v2Snapshot()?.stems){audioV2Lab.setStemLevel(kind,value);return}
    if(!stems.ready||state.audioState==='official')return;
    stems.setLevel(kind,value);
   },
@@ -1108,6 +1133,7 @@ function applyPlayerSurfaceMode(next,{persist=true}={}){
  $('#ipod-device').hidden=mode!=='ipod';
  $('#stem-player-device').hidden=mode!=='stem';
  if(mode==='stem')initializeStemSurface();
+ scheduleGuardianV2();
  refreshStemSurface();
  if(mode==='ipod')void ensureIPodHardware().catch(()=>{/* CSS shell and native buttons remain usable offline. */});
  else if(ipodHardwarePromise)void ipodHardwarePromise.then(studio=>studio.close()).catch(()=>{});
@@ -3665,7 +3691,7 @@ $('#sheet-content').addEventListener('keydown',e=>{
   if(next<0)$('#search-term')?.focus();else choices[next].focus();
  }
 });
-function handlePanelClick(e){const target=e.target.closest('button,[data-lyric-time]');if(!target)return;if(target.hasAttribute('data-audio-v2-open')){void openAudioV2Experiment();return}if(target.dataset.djPad!==undefined){if(e.detail===0)void pads.trigger(Number(target.dataset.djPad));return}if(target.dataset.djCommand){const c=target.dataset.djCommand;if(c==='loop')void pads.startLoop().catch(()=>toast('Não foi possível iniciar o áudio do loop.'));if(c==='record')void pads.setRecording(!pads.recording).catch(()=>toast('Não foi possível iniciar a gravação.'));if(c==='clear')pads.clearPattern();if(c==='refresh')void pads.prepareSong(state.current,{force:true});if(c==='midi')void pads.connectMIDI().then(ok=>{renderModule('performance');toast(ok?'Controlador MIDI conectado aos pads.':'Controlador MIDI indisponível. Os pads funcionam sem ele.')});if(c==='analyze-midi'){if(state.current?.source==='local'&&state.current.file)void analyzeMidi(state.current.file);else $('#dj-midi-import').click()}if(c==='cancel-midi'){invalidateMidiAnalysis();renderModule('performance')}if(c==='save-midi')exportEstimatedMidi();if(c==='map-midi'){const count=pads.applyNotePattern(midiAnalysis.notes);toast(count?`${count} passos da transcrição mapeados para pads. Toque Loop para ouvir os recortes.`:'Nenhuma nota válida para mapear.');renderModule('performance')}return}if(target.dataset.searchSuggest!==undefined){
+function handlePanelClick(e){const target=e.target.closest('button,[data-lyric-time]');if(!target)return;if(target.hasAttribute('data-guardian-v2-pair')){void pairGuardian().then(()=>{toast('Guardian conectado.');scheduleGuardianV2()}).catch(e=>toast(e.message));return}if(target.hasAttribute('data-audio-v2-open')){void openAudioV2Experiment();return}if(target.dataset.djPad!==undefined){if(e.detail===0)void pads.trigger(Number(target.dataset.djPad));return}if(target.dataset.djCommand){const c=target.dataset.djCommand;if(c==='loop')void pads.startLoop().catch(()=>toast('Não foi possível iniciar o áudio do loop.'));if(c==='record')void pads.setRecording(!pads.recording).catch(()=>toast('Não foi possível iniciar a gravação.'));if(c==='clear')pads.clearPattern();if(c==='refresh')void pads.prepareSong(state.current,{force:true});if(c==='midi')void pads.connectMIDI().then(ok=>{renderModule('performance');toast(ok?'Controlador MIDI conectado aos pads.':'Controlador MIDI indisponível. Os pads funcionam sem ele.')});if(c==='analyze-midi'){if(state.current?.source==='local'&&state.current.file)void analyzeMidi(state.current.file);else $('#dj-midi-import').click()}if(c==='cancel-midi'){invalidateMidiAnalysis();renderModule('performance')}if(c==='save-midi')exportEstimatedMidi();if(c==='map-midi'){const count=pads.applyNotePattern(midiAnalysis.notes);toast(count?`${count} passos da transcrição mapeados para pads. Toque Loop para ouvir os recortes.`:'Nenhuma nota válida para mapear.');renderModule('performance')}return}if(target.dataset.searchSuggest!==undefined){
   const query=target.dataset.searchSuggest;
   if(query) {const box=$('#search-term');if(box)box.value=query;void runSearch(query)}
   return;
@@ -4265,7 +4291,7 @@ audio.addEventListener('stalled',()=>{
  tdr.mark(playbackSelection,'stalled');
  playbackContinuity.transportEvent('stalled');visual.prioritizeAudio('stalled');
  updateBufferingCue();
-});audio.addEventListener('playing',()=>{if(!state.current||state.userPaused||audio.paused||audio.ended)return;tdr.playing(playbackSelection,{position:audio.currentTime||0,route:audioSourceCategory(audio.currentSrc||audio.src)});refreshTdrPanel();hideOptionalOfficialSource();coverCharge.hide();if(pendingArtworkTasks.length)setTimeout(flushPendingArtwork,250);rebufferWatch=null;engine.setTransportPaused(false);sourceRouter.cancel();playbackStallGuard.clear();state.playing=true;updatePlayer();if(stems.ready)void stems.play().then(ok=>{refreshStemSurface();if(!ok&&state.current&&state.playing&&!stems.ready){state.stemStatus='Uma fonte falhou; áudio original restaurado.';if(isModuleOpen('controls'))renderModule('controls')}});engine.restoreSpeed();state.audioState='playing';reportAudioStatus('');lyricTransportSync.start();if(state.current&&lastRecordedSelection!==playbackSelection){listeningMemory.record('play',state.current);lastRecordedSelection=playbackSelection;}if(playbackStartedAt){
+});audio.addEventListener('playing',scheduleGuardianV2);audio.addEventListener('playing',()=>{if(!state.current||state.userPaused||audio.paused||audio.ended)return;tdr.playing(playbackSelection,{position:audio.currentTime||0,route:audioSourceCategory(audio.currentSrc||audio.src)});refreshTdrPanel();hideOptionalOfficialSource();coverCharge.hide();if(pendingArtworkTasks.length)setTimeout(flushPendingArtwork,250);rebufferWatch=null;engine.setTransportPaused(false);sourceRouter.cancel();playbackStallGuard.clear();state.playing=true;updatePlayer();if(stems.ready)void stems.play().then(ok=>{refreshStemSurface();if(!ok&&state.current&&state.playing&&!stems.ready){state.stemStatus='Uma fonte falhou; áudio original restaurado.';if(isModuleOpen('controls'))renderModule('controls')}});engine.restoreSpeed();state.audioState='playing';reportAudioStatus('');lyricTransportSync.start();if(state.current&&lastRecordedSelection!==playbackSelection){listeningMemory.record('play',state.current);lastRecordedSelection=playbackSelection;}if(playbackStartedAt){
   const ms=Math.round(performance.now()-playbackStartedAt);
   const origin=audio.currentSrc.startsWith('blob:')?'offline':audio.currentSrc.includes('/fast-audio/')?'fast-edge':audio.currentSrc.includes('/audius-audio/')?'audius':audio.currentSrc.includes('/jamendo-audio/')?'jamendo':'render';
   console.debug('GNARLY startup ms',ms,'origin',origin);
