@@ -17,8 +17,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-      - run: npm ci
+      - run: npm install --no-audit --no-fund --package-lock=false
       - run: node --test tests/swift-parity-audio.test.mjs tests/stream-studio-quick-playlist.test.mjs
       - run: npm run build:pages
       - run: npm install --no-save --package-lock=false playwright@1.56.1
