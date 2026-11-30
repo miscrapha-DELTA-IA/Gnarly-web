@@ -29,5 +29,6 @@ jobs:
           python3 -m http.server 8765 --bind 127.0.0.1 --directory dist >/tmp/gnarly-audio-v2.log 2>&1 &
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8765/ >/dev/null && break; sleep 1; done
           node tests/audio-v2-worklet.browser.mjs
+          if [ "$GNARLY_BROWSER" = chromium ]; then node tests/audio-v2-player.browser.mjs; fi
         env:
           GNARLY_BROWSER: ${{ matrix.browser }}
