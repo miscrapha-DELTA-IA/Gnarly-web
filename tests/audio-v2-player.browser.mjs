@@ -1,5 +1,7 @@
 import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 const browser=await chromium.launch({headless:true,args:['--mute-audio','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
 try{
  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
@@ -41,6 +43,31 @@ try{
  const classic=await page.locator('#player-audio').evaluate(a=>({position:a.currentTime,duration:a.duration,paused:a.paused}));
  assert.equal(classic.duration,16);assert.deepEqual(errors,[]);
  console.log('v0.9 main-controls progressive WAV handoff',JSON.stringify(classic));
+ // Real synthetic package bound to the actual selected WAV bytes.
+ const packagePage=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+ await packagePage.goto('http://127.0.0.1:8765/?audio-v2=1',{waitUntil:'domcontentloaded'});
+ const original=Buffer.from(wav.subarray(0,44+sr*4*2));original.writeUInt32LE(original.length-8,4);original.writeUInt32LE(original.length-44,40);
+ const kinds=['vocals','drums','bass','other'],hash=b=>createHash('sha256').update(b).digest('hex');
+ const files=kinds.map((k,i)=>{
+  const result=spawnSync('ffmpeg',['-v','error','-f','lavfi','-i','sine=frequency='+[220,330,440,550][i]+':sample_rate=44100:duration=4','-ac','2','-c:a','flac','-sample_fmt','s32','-bits_per_raw_sample','24','-f','flac','pipe:1'],{maxBuffer:4*1024*1024});
+  if(result.status!==0)throw Error(String(result.stderr||result.error));return result.stdout;
+ });
+ const meta=Buffer.from(JSON.stringify({source:hash(original),frames:44100*4,segments:[{start:0,frames:44100*4,scale:1,sha:Object.fromEntries(kinds.map((k,i)=>[k,hash(files[i])])),sizes:files.map(f=>f.length)}]}));
+ const header=Buffer.alloc(16);header.write('GNSTEM01');header.writeBigUInt64LE(BigInt(meta.length),8);
+ const pkg=Buffer.concat([header,meta,...files]);
+ await packagePage.locator('#audio-import').setInputFiles({name:'Guardian original.wav',mimeType:'audio/wav',buffer:original});
+ await packagePage.waitForFunction(()=>Number.isFinite(document.querySelector('#player-audio').duration)&&document.querySelector('#player-audio').duration===4);
+ await packagePage.locator('[data-module-toggle="controls"]').click();
+ await packagePage.locator('[data-audio-v2-open]').click();
+ await packagePage.locator('[data-v2-package]').setInputFiles({name:'fixture.gstem',mimeType:'application/octet-stream',buffer:pkg});
+ await packagePage.locator('[data-v2-start]').click();
+ await packagePage.waitForFunction(()=>document.querySelector('[data-v2-status]')?.textContent==='Engine 2.0 reproduzindo',{},{timeout:20000});
+ await packagePage.waitForFunction(()=>Array.from(document.querySelectorAll('[data-stem-meter]')).every(m=>m.value>.01));
+ await packagePage.locator('[data-v2-stem="vocals"]').evaluate(el=>{el.value='0';el.dispatchEvent(new Event('input'))});
+ await packagePage.waitForFunction(()=>document.querySelector('[data-stem-meter="vocals"]').value<.004);
+ assert.equal(await packagePage.locator('#player-audio').evaluate(a=>a.paused),true);
+ console.log('v0.9 verified local Guardian package UI passed');
+ await packagePage.locator('[data-v2-close]').click();
  const normal=await browser.newPage();await normal.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
  await normal.locator('[data-module-toggle="controls"]').click();
  assert.equal(await normal.locator('[data-audio-v2-open]').count(),0);
