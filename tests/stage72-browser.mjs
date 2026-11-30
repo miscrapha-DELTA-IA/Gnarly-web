@@ -662,13 +662,34 @@ await stemPage.locator('#player-surface-button').click();
 await stemPage.locator('[data-player-surface="stem"]').click();
 assert.equal(await stemPage.locator('#stem-player-device').isVisible(),true);
 assert.equal(await stemPage.locator('#play-button').isVisible(),false);
+assert.equal(await stemPage.locator('#stem-setup').count(),0);
+assert.equal(await stemPage.locator('.stem-hardware .stem-customize summary svg').count(),1);
+const compact=await stemPage.locator('.stem-hardware').boundingBox();
+assert.ok(compact.width<=239,'Compact circular shell: '+compact.width);
+const card=await stemPage.locator('#player-section').boundingBox();
+assert.ok(card.width<=319,'Compact player card: '+card.width);
+await stemPage.waitForFunction(()=>getComputedStyle(document.querySelector('#player-section')).backgroundColor==='rgb(41, 38, 36)');
+const material=await stemPage.evaluate(()=>{
+ const card=getComputedStyle(document.querySelector('#player-section'));
+ const disc=getComputedStyle(document.querySelector('.stem-disc'));
+ const opaque=color=>{const ctx=document.createElement('canvas').getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,1,1);return ctx.getImageData(0,0,1,1).data[3]===255};
+ return {cardOpaque:opaque(card.backgroundColor),discOpaque:opaque(disc.backgroundColor),
+  cardOpacity:card.opacity,discOpacity:disc.opacity,backdrop:card.backdropFilter,
+  texture:getComputedStyle(document.querySelector('.stem-disc'),'::after').backgroundImage};
+});
+assert.equal(material.cardOpaque,true,'Outer container must remain opaque');
+assert.equal(material.discOpaque,true,'Molded device must remain opaque');
+assert.equal(material.cardOpacity,'1');assert.equal(material.discOpacity,'1');
+assert.equal(material.backdrop,'none','No glass blur on the solid housing');
+assert.match(material.texture,/stem-plastic-grain/,'Static fine polymer texture');
+
 assert.equal(await stemPage.locator('[data-stem-rail][aria-disabled="true"]').count(),4);
 // Import normally autoplays. Pause it before attaching the four sources.
 if(!await stemPage.locator('#player-audio').evaluate(el=>el.paused))await stemPage.locator('#stem-center-play').click();
 await stemPage.waitForFunction(()=>document.querySelector('#player-audio').paused);
 await stemPage.locator('#player-audio').evaluate(el=>{el.currentTime=0});
 const beforeStem=await stemPage.locator('#player-audio').evaluate(el=>el.currentSrc);
-await stemPage.locator('#stems-import').setInputFiles(['vocals','drums','bass','other'].map(name=>({name:name+'.wav',mimeType:'audio/wav',buffer:wav})));
+await stemPage.locator('#stems-import').setInputFiles(['vocals','drums','bass','other'].map(name=>({name:name+'.wav',mimeType:'audio/wav',buffer:name==='other'?Buffer.concat([wav.subarray(0,44),Buffer.alloc(wav.length-44)]):wav})));
 await stemPage.waitForFunction(()=>document.querySelectorAll('[data-stem-rail][aria-disabled="false"]').length===4,{},{timeout:20000});
 const rail=stemPage.locator('[data-stem-rail="vocal"]');
 await rail.focus();await stemPage.keyboard.press('Home');
@@ -689,7 +710,9 @@ assert.equal(await stemPage.locator('#stem-player-device').evaluate(el=>el.style
 await stemPage.locator('.stem-customize summary').click();
 await stemPage.locator('#stem-center-play').click();
 await stemPage.waitForFunction(()=>!document.querySelector('#player-audio').paused,{},{timeout:10000});
+await stemPage.waitForFunction(()=>{const signal=k=>Number(document.querySelector('[data-stem-rail="'+k+'"]').style.getPropertyValue('--signal'));return signal('drums')>.15&&signal('other')===0},{},{timeout:10000});
 await stemPage.locator('#stem-center-play').click();
+await stemPage.waitForFunction(()=>!document.querySelector('#stem-player-device').hasAttribute('data-meter-active'));
 assert.equal(await stemPage.locator('#player-audio').evaluate(el=>el.paused),true);
 assert.equal(await stemPage.locator('#player-audio').evaluate(el=>el.currentSrc),beforeStem);
 await stemPage.screenshot({path:'stem-player-hardware-mobile.png',fullPage:true});

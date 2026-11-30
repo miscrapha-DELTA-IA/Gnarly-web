@@ -15,6 +15,8 @@ test('hardware uses icons only, four disabled accessible sliders, center play',(
  assert.equal((html.match(/role="slider"/g)||[]).length,4);
  assert.equal((html.match(/aria-disabled="true"/g)||[]).length,4);
  assert.match(html,/id="stem-center-play"[^>]*aria-label="Reproduzir"/);
+ assert.doesNotMatch(html,/stem-setup|Preparar stems/);
+ assert.match(html,/class="stem-customize"><summary aria-label="Personalizar Stem Player"/);
  assert.doesNotMatch(html,/\d+%|>Voz<|>Bateria<|>Baixo<|>Outros</);
  assert.equal(normalizePlayerSurfaceMode('stem'),'stem');
  assert.match(renderPlayerSurfaceMenu('stem'),/data-player-surface="stem" aria-checked="true"/);

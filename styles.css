@@ -1131,22 +1131,27 @@ body{position:relative;min-height:100dvh;background:#05090a}
  --stem-body:color-mix(in srgb,var(--acid) 34%,#c5a99d);
  --stem-led:var(--acid);
  height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;
- background:color-mix(in srgb,var(--acid) 11%,#d8c6bc)!important;
- color:#352722!important;border-color:#ffffff35!important;
- padding:18px 16px!important;gap:8px;isolation:isolate;
+ /* Opaque soft-touch polymer, not glass. Compact footprint exposes the background around it. */
+ background:#292624!important;
+ background-image:radial-gradient(ellipse at 30% 0%,#ffffff09,transparent 66%),linear-gradient(165deg,#34302d,#252220 78%)!important;
+ border-radius:28px!important;transition:none!important;
+ color:#fff!important;border-color:#ffffff12!important;
+ width: min(94%, 338px)!important;max-width:338px!important;
+ padding:12px 12px 10px!important;gap:4px;isolation:isolate;
+ box-shadow:inset 0 1px 0 #ffffff0e,0 5px 15px #0004!important;text-shadow:none;
  backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
 }
 .app-shell[data-player-surface-mode="stem"] #player-section.player::before,
 .app-shell[data-player-surface-mode="stem"] #player-section.player::after,
 .app-shell[data-player-surface-mode="stem"] #player-surface,
 .app-shell[data-player-surface-mode="stem"] #play-button{display:none!important}
-.app-shell[data-player-surface-mode="stem"] #player-section .cover-wrap{width:72px!important;height:72px!important;max-height:72px!important;margin:0 auto 0!important;border-radius:10px!important}
-.app-shell[data-player-surface-mode="stem"] #track-title{font-size:clamp(18px,5vw,24px)!important;margin:0!important;color:inherit!important}
-.app-shell[data-player-surface-mode="stem"] #track-artist{font-size:14px!important;color:inherit!important;opacity:.76}
-.app-shell[data-player-surface-mode="stem"] #stem-player-device:not([hidden]){display:block;width:100%;max-width:420px;flex:none;position:relative;color:#47342d}
-.stem-hardware{position:relative;width:min(100%,390px);aspect-ratio:1;margin:0 auto;isolation:isolate}
-.stem-disc{position:absolute;inset:11%;border-radius:50%;background:radial-gradient(circle at 26% 10%,#fff5,transparent 58%),radial-gradient(circle at 70% 90%,#0003,transparent 65%),var(--stem-body);box-shadow:inset 0 1px 3px #fff7,inset -4px -8px 18px #0002,3px 12px 22px #33201840;pointer-events:none}
-.stem-disc::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background-image:url('./assets/stem-plastic-grain.svg');background-size:96px 96px;opacity:.85}
+.app-shell[data-player-surface-mode="stem"] #player-section .cover-wrap{width:44px!important;height:44px!important;max-height:44px!important;margin:0 auto 0!important;border-radius:10px!important}
+.app-shell[data-player-surface-mode="stem"] #track-title{font-size:clamp(16px,4.4vw,20px)!important;margin:0!important;color:inherit!important}
+.app-shell[data-player-surface-mode="stem"] #track-artist{font-size:12px!important;color:inherit!important;opacity:.80}
+.app-shell[data-player-surface-mode="stem"] #stem-player-device:not([hidden]){display:block;width:100%;max-width:270px;flex:none;position:relative;color:#fff}
+.stem-hardware{position:relative;width:min(100%,254px);aspect-ratio:1;margin:0 auto;isolation:isolate}
+.stem-disc{position:absolute;inset:11%;border-radius:50%;background-color:var(--stem-body,#c5a99d);background-image:radial-gradient(ellipse at 35% 17%,#fff3,transparent 58%),radial-gradient(ellipse at 60% 83%,#3a211b12,transparent 67%),linear-gradient(155deg,#fff1 5%,transparent 45%,#24150e24 100%);pointer-events:none}
+.stem-disc::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background-image:url('./assets/stem-plastic-grain.svg');background-size:72px 72px;opacity:.65}
 .stem-icon{position:absolute;width:7%;height:7%;display:grid;place-items:center;pointer-events:none}
 .stem-icon svg{width:100%;height:100%}
 .stem-icon.stem-north{top:1%;left:46.5%}.stem-icon.stem-south{bottom:1%;left:46.5%}.stem-icon.stem-west{left:1%;top:46.5%}.stem-icon.stem-east{right:1%;top:46.5%}
@@ -1156,26 +1161,48 @@ body{position:relative;min-height:100dvh;background:#05090a}
 .stem-rail.stem-south{bottom:16%;left:50%;transform:translateX(-50%);width:14%;height:24%}
 .stem-rail.stem-west{left:16%;top:50%;transform:translateY(-50%);width:24%;height:14%}
 .stem-rail.stem-east{right:16%;top:50%;transform:translateY(-50%);width:24%;height:14%}
-.stem-led-bed{display:flex;align-items:center;justify-content:space-evenly;gap:2px;padding:4px;border-radius:999px;background:color-mix(in srgb,var(--stem-body) 75%,#49342b);box-shadow:inset 0 2px 5px #0004,0 1px 1px #fff5;pointer-events:none}
+.stem-led-bed{display:flex;align-items:center;justify-content:space-evenly;gap:2px;padding:4px;border-radius:999px;background:var(--stem-body);background:color-mix(in srgb,var(--stem-body) 88%,#49342b);pointer-events:none}
 .stem-north .stem-led-bed,.stem-south .stem-led-bed{height:100%;width:60%;flex-direction:column}
 .stem-east .stem-led-bed,.stem-west .stem-led-bed{width:100%;height:60%;flex-direction:row}
 .stem-north .stem-led-bed{flex-direction:column-reverse}.stem-west .stem-led-bed{flex-direction:row-reverse}
-.stem-led-bed i{--lit:0;position:relative;display:block;flex:0 1 auto;width:clamp(9px,3.1vw,19px);aspect-ratio:1;border-radius:50%;background:#0002;box-shadow:inset 0 1px 2px #0003}
+.stem-led-bed i{--lit:0;position:relative;display:block;flex:0 1 auto;width:clamp(6px,2.2vw,11px);aspect-ratio:1;border-radius:50%;background:#3c262221;box-shadow:inset 0 1px 2px #0001}
 .stem-led-bed i::after{content:"";position:absolute;inset:0;border-radius:inherit;opacity:var(--lit);background:radial-gradient(circle at 38% 34%,#fff9,transparent 72%),var(--stem-led);box-shadow:0 0 9px var(--stem-led)}
-.stem-center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:17%;aspect-ratio:1;border-radius:50%;min-width:44px;min-height:44px;display:grid;place-items:center;background:radial-gradient(circle at 30% 10%,#fff4,transparent 80%),var(--stem-body);color:#392820;border:1px solid #0003;box-shadow:inset 0 1px 2px #fff6,0 3px 5px #0003;z-index:3;touch-action:manipulation}
+.stem-center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:17%;aspect-ratio:1;border-radius:50%;min-width:44px;min-height:44px;display:grid;place-items:center;background:var(--stem-body);background-image:linear-gradient(155deg,#fff1,#00000008);color:#392820;border:1px solid #39282033;z-index:3;touch-action:manipulation}
 .stem-center:active{box-shadow:inset 0 2px 4px #0003}.stem-center svg{width:42%;height:42%;fill:currentColor}
-.stem-actions{display:flex;align-items:center;justify-content:center;gap:8px;margin-top:4px}.stem-actions button,.stem-customize summary{background:#ffffff35;border:1px solid #0002;border-radius:10px;padding:9px 12px;color:inherit;font-size:12px;min-height:44px;cursor:pointer}
-.stem-customize summary{display:grid;place-items:center;list-style:none}.stem-customize>div{position:absolute;z-index:5;bottom:50px;right:0;background:#e4d4ca;color:#382b25;border-radius:12px;padding:12px;box-shadow:0 6px 18px #0003}.stem-customize label{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px;margin:6px 0}.stem-customize input{width:44px;height:44px}
-#stem-player-status{font-size:11px;text-align:center;margin:5px 0;min-height:1em;color:inherit}
-.app-shell[data-player-surface-mode="stem"] #player-section .transport{margin:0!important;min-height:44px!important;gap:36px!important}
-.app-shell[data-player-surface-mode="stem"] #player-section .transport-btn svg{fill:currentColor!important;color:#49362f!important}
+.stem-customize{position:absolute;top:27%;right:27%;transform:translate(50%,-50%);z-index:4;text-shadow:none;color:#392820}
+.stem-customize summary{display:grid;place-items:center;width:44px;height:44px;list-style:none;cursor:pointer;border-radius:50%;background:transparent;touch-action:manipulation}
+.stem-customize summary::-webkit-details-marker{display:none}
+.stem-customize summary svg{width:16px;height:16px;opacity:.78}
+.stem-customize summary:focus-visible{outline:2px solid var(--stem-led);outline-offset:-6px}
+.stem-customize>div{position:absolute;z-index:5;top:100%;right:-12px;width:174px;background:#e4d4ca;color:#382b25;border-radius:12px;padding:10px;box-shadow:0 6px 18px #0005}
+.stem-customize label{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;margin:4px 0}
+.stem-customize input{width:44px;height:44px}
+.stem-customize button{background:#ffffff55;border:1px solid #0002;border-radius:8px;padding:8px;color:inherit;font-size:12px;min-height:36px;cursor:pointer;width:100%}
+#stem-player-status:empty{display:none}
+#stem-player-status{font-size:10px;text-align:center;margin:2px 0;min-height:0;color:inherit}
+.app-shell[data-player-surface-mode="stem"] #player-section .transport{margin:0!important;min-height:44px!important;gap:22px!important}
+.app-shell[data-player-surface-mode="stem"] #player-section .transport-btn svg{fill:currentColor!important;color:#fff!important}
 .app-shell[data-player-surface-mode="stem"] #player-section .progress-block{margin-top:0!important}
-.app-shell[data-player-surface-mode="stem"] #player-section .progress-foot{color:#49362f!important}
+.app-shell[data-player-surface-mode="stem"] #player-section .progress-foot{color:#ffffffc9!important}
 .app-shell[data-player-surface-mode="stem"][data-audio-provider="youtube-official"] #player-section #stem-player-device{display:none!important}
 .app-shell[data-player-surface-mode="stem"][data-audio-provider="youtube-official"] #player-section > #youtube-player-dialog{display:block!important}
 
-/* Soft molded rim and diffused light: static layers, no animated filters. */
-.stem-disc{box-shadow:inset 0 1px 3px #fff9,inset 2px 3px 9px #fff2,inset -6px -11px 22px #321a192b,3px 12px 20px #33201840,0 1px 2px #33201829}
-.stem-led-bed{box-shadow:inset 0 2px 6px #38251f70,inset 0 -1px 2px #fff3,0 1px 1px #fff6}
-.stem-led-bed i::after{background:radial-gradient(circle at 38% 34%,color-mix(in srgb,var(--stem-led) 25%,white) 0%,color-mix(in srgb,var(--stem-led) 72%,white) 45%,var(--stem-led) 100%);box-shadow:0 0 5px var(--stem-led),0 0 11px color-mix(in srgb,var(--stem-led) 50%,transparent)}
-.stem-center{box-shadow:inset 0 1px 2px #fff7,inset 0 -1px 2px #0002,0 2px 3px #0003;outline-offset:3px}
+/* Soft molded rim and subsurface LED illusion: static layers, no glass or animated filters. */
+.stem-disc{box-shadow:inset 0 2px 4px #fff4,inset 3px 5px 12px #fff1,inset -4px -8px 16px #321a1926,0 5px 9px #0004,0 1px 2px #0003}
+.stem-led-bed{box-shadow:inset 0 1px 4px #38251f36,inset 0 -1px 2px #fff2}
+.stem-led-bed i::after{background:radial-gradient(circle at 38% 34%,color-mix(in srgb,var(--stem-led) 25%,white) 0%,color-mix(in srgb,var(--stem-led) 72%,white) 45%,var(--stem-led) 100%);box-shadow:0 0 3px var(--stem-led),0 0 7px color-mix(in srgb,var(--stem-led) 46%,transparent)}
+.stem-center{box-shadow:inset 0 1px 2px #fff3,inset 0 -1px 2px #0002;outline-offset:3px}
+
+/* Post-fader activity is separate from the dim volume position. No canvas,
+   animation loop on hidden surfaces, or animated filters/shadows. */
+.stem-led-bed i{--pulse:0}
+#stem-player-device[data-meter-active="true"] .stem-led-bed i::after{
+ opacity:max(calc(var(--lit)*.24),var(--pulse));
+}
+@media(max-width:650px){
+ .app-shell[data-player-surface-mode="stem"] #player-section.player{
+  width:min(94%,318px)!important;max-width:318px!important;padding:9px 10px 8px!important;
+ }
+ .app-shell[data-player-surface-mode="stem"] #stem-player-device:not([hidden]){max-width:246px}
+ .stem-hardware{width:min(100%,238px)}
+}
