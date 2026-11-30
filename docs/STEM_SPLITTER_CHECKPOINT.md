@@ -44,3 +44,63 @@ O Edge demonstrou os quatro starts no mesmo instante, alterações dos faders, p
 ## Resultado do reteste do preview
 
 O Edge executou o build ed04651 em https://ae561c43.gnarly-web-pages.pages.dev com o sidecar f750f60 instalado. Após parear a pasta e selecionar a gravação, o player iniciou a solicitação automaticamente. Os quatro stems ficaram disponíveis 1,742 s após observar a solicitação e 5,573 s após iniciar a importação. O cache já continha trechos dessa gravação. O ensaio confirmou as quatro barras em zero após Home, medição pós-fader ativa, pausa, retomada e cancelamento. O navegador registrou grupos de quatro partidas agendadas no mesmo AudioContext e nenhum erro JavaScript não tratado. A saída estava silenciada. Continuam pendentes escuta, TDR comparativo, teste físico do iPhone e deploy do relay Render. O CI do Worker deve ser investigado antes de produção; o preview Pages foi servido e testado.
+
+## Revisão de fidelidade, desempenho e mobilidade de 29/11/2026
+
+O preview de aplicação testado é https://a19bac93.gnarly-web-pages.pages.dev. O PR Web #170 integra os commits b212ca4 e 9dd2694 da carcaça opaca do #166. O último commit visual encontrado no #166 foi 9dd2694. O #170 continua empilhado no #169. O #210 continua sobre o #209. Nenhum merge em main. O Workers Build precisava de configuração de preview com Durable Object isolado e de executar o build que gera dist. As alterações ficam em wrangler.jsonc. A branch de preview não recebe o bucket R2 de produção.
+
+### O que aconteceu com o baixo
+
+A avaliação local usou os mesmos três excertos estéreo MUSDB18 de 299.880 quadros a 44,1 kHz e as streams de referência 4, 1, 2 e 3 (voz, bateria, baixo e outros). Os quatro modelos têm a identidade conferida por SHA-256. Uma STFT periódica de Hann é compartilhada. A entrada tem eixos canal, split, tempo e frequência. As estimativas reais de magnitude geram máscaras de potência sobre a fase original do mix. Não há estimativa de fase pelo modelo. A comparação independente usou somente a rede de baixo KUIELab MDX-Net leaderboard A, FFT 16384, hop 1024, sem Mixer e sem ensemble Demucs. Os valores são SI-SDR estéreo global em dB.
+
+| Excerto | Voz GNARLY | Bateria GNARLY | Baixo GNARLY | Outros GNARLY | Baixo Spleeter FP32 | Baixo MDX |
+|---|---:|---:|---:|---:|---:|---:|
+| The Districts – Vermont | 5,10 | 0,59 | −14,77 | 6,75 | −14,78 | −4,49 |
+| ANiMAL – Clinic A | 4,24 | −3,65 | 7,94 | −1,16 | 7,94 | 12,97 |
+| Cristina Vane – So Easy | 13,14 | 10,35 | −2,67 | 0,93 | −2,67 | −0,05 |
+
+Em Vermont, o baixo de referência tem −51,04 dBFS RMS e a estimativa −76,14 dBFS. O ganho projetado na referência é 0,010. A defasagem de pico na faixa de ±1024 amostras foi de 5 amostras. Em Clinic A o ganho foi 0,866 e a defasagem foi zero. Os três comparativos apontam supressão excessiva pelo separador em material difícil. A precisão FP32 sozinha preservou o problema. A avaliação de seis segundos por música é sensível à atividade de cada instrumento. Os arquivos rc-quality-*.json em outputs contêm SDR, SI-SDR, SI-SIR instantâneo por projeção, coeficientes de vazamento e RMS por fonte. Essa projeção não implementa os filtros temporais do BSS Eval. rc-alignment.json isola a banda até 160 Hz. Os sete WAVs FLOAT em listening/<faixa>/fp16 têm ganho comum. A mixagem recombinada é a soma dos quatro resultados. Não publicar o áudio de avaliação nos repositórios.
+
+### Falha numérica corrigida
+
+A janela problemática apresentou 64.568 valores inválidos no baixo. Na recuperação anterior, mesmo com a mixagem reconstruída, a energia da diferença relativa ao FP32 foi −0,016 dB na bateria e −2,99 dB no baixo. A revisão v4 libera as sessões FP16 e repete todos os modelos no ganho original, com pesos FP32 da mesma revisão, hash conferido e apenas uma sessão de recuperação por vez. Na janela afetada, as quatro saídas coincidiram amostra por amostra com FP32. Uma segunda saída inválida ou um peso divergente interrompe a publicação. A chave v4 isola os caches gerados com o algoritmo anterior. rc-recovery-fp32.json documenta o desvio anterior e rc-recovery-v4.json documenta a correção. O campo fp16 nesse último relatório designa a chamada iniciada em FP16. Seu campo interno precision registra o fallback efetivo.
+
+### Desempenho e uso
+
+Os valores de 60,36 s e 323 ms acima são históricos. O novo baseline CPU v3 processou 180 s em 114,17 s, com 6,06 s até a primeira publicação, 374,74 MiB de pico e cache completo em 567 ms. A máquina compartilhava recursos com outras tarefas e não forneceu temperatura controlada. A execução v4 com pressão retomou um cache parcial (9 das 20 janelas no último passe). Não contabilizar os 72,32 s desse passe como uma separação integral fria. O comparativo isolado usa ONNX Runtime DirectML 1.24.4 para os dois providers, 2 threads e cache descartado entre processos. Os pesos FP32 são usados em recuperação. O runtime instalado do Guardian continua em CPU. O arquivo benchmark_provider.py do NightcoreLab aceita uma gravação, --provider cpu ou dml e --report apontando para um arquivo novo. Ele cria o cache em pasta temporária e exclui essa pasta ao terminar.
+
+O teste de compressão FLAC em Clinic A confirmou PCM decodificado idêntico para os quatro níveis. O nível 0,4 reduziu o tempo mediano de escrita das quatro fontes de 315 para 185 ms e aumentou o total de 4.376.232 para 4.489.716 bytes. O worker usa esse nível quando a versão de soundfile o suporta e verifica o PCM após decodificar. A tentativa de compartilhar o vetor de normalização de overlap na iSTFT produziu áudio idêntico, mas foi mais lenta no ensaio alternado e ficou fora do worker. rc-dsp.json e rc-flac-level.json preservam as amostras de tempo.
+
+O PC prepara somente o primeiro segmento da próxima gravação offline quando ela também existe na biblioteca local do Guardian, a faixa atual foi concluída, há capacidade ociosa e o worker continua residente. O navegador envia hash e tamanho da próxima gravação. O worker não expulsa outras gravações para fazer prefetch. O próximo pedido normal usa a mesma identidade e retoma a janela 1. Alterações da fila e da reprodução invalidam a indicação. A queda de RAM precisa durar dois segundos para retirar um worker residente ocioso, exceto abaixo de 128 MiB, e há espera de 30 s antes de nova tentativa residente após pressão. A pasta autorizada é lembrada em IndexedDB. No carregamento, o navegador consulta permissão e o heartbeat. O botão Conectar Guardian local permite reconectar quando o navegador exige gesto.
+
+### Relay e iPhone
+
+O Render My Workspace contém o serviço NightcoreLab em main e um preview de outro produto. Não havia backend GNARLY de preview. O ensaio integrado rodou as rotas FastAPI em loopback e o frontend Pages no Edge. O roteamento de teste substituiu somente o destino dos pedidos ao relay. Houve interrupção de rede injetada, reconexão, respostas 202 e 200, quatro partidas sincronizadas, pausa e seek. Convites são limitados ao hash exato, expiram em dez minutos e ficam vinculados ao primeiro navegador que os utiliza. O navegador mantém a prova de vinculação apenas em memória e volta a usá-la em reconexões. Revogar o convite remove o acesso. A primeira abertura de um convite vazado antes do destinatário continua sendo um risco de uma capacidade ao portador. Nenhum token real foi usado no ensaio.
+
+O WebKit Playwright 27.2 no Windows abriu o preview e declarou suporte a FLAC, mas não expôs AudioContext. As verificações de quatro fontes nesse runtime ficaram bloqueadas. Não há homologação física. O teste de codecs no FFmpeg em Clinic A totalizou 4.419.189 bytes em FLAC24, 2.099.866 em FLAC16, 446.861 em AAC 128k e 509.888 em Opus 128k. Todos os quatro arquivos de cada formato decodificaram para o número esperado de amostras nesse decoder. Latência, sincronismo e decodificação em Safari real precisam ser medidos antes de mudar o transporte.
+
+**Teste de até quatro minutos no iPhone.** Salve clinic-a.wav e clinic-a.gstem, da pasta de evidências iphone-local, no app Arquivos. Abra o preview no Safari, importe o WAV, escolha o Stem Player e toque em reproduzir. Em Música → Stems, use Abrir pacote Guardian e selecione o .gstem. Zere a voz, depois a bateria, e confira cada mudança ao ouvir. Busque a posição 11 s, pause, retome e bloqueie a tela por cinco segundos. Ao retornar, verifique posição, continuidade e reação dos quatro faders. O par contém o mesmo excerto repetido três vezes para atravessar duas fronteiras de segmento. Esse roteiro testa o pacote e o áudio no aparelho. Para testar entrega ao vivo ainda é necessário um backend de preview com token próprio, autenticação do PC e CORS do preview Web.
+
+### Instalação, rollback e evidências
+
+Use a branch feat/adaptive-onnx-guardian e os comandos de PowerShell da seção Instalação e retorno. A instalação confere os quatro pesos FP32 de recuperação (cerca de 157 MB no total) e obtém os ausentes na revisão fixada. Nesta máquina já estão disponíveis em GNARLY_StemLab/models. O rollback retorna à instalação imediatamente anterior. Para voltar a um commit específico, execute o instalador do checkout correspondente. O runtime do benchmark DirectML permanece em work/directml-isolated, separado da venv usada pelo sidecar.
+
+Na pasta local da tarefa, outputs preserva os relatórios e work preserva os scripts rc-quality.py, rc-mdx.py, rc-alignment.py, rc-codecs.py, rc-tdr.cjs e rc-relay-e2e.py. Os arquivos de modelo não entram no Git. Nos relatórios, memória do processo é working set máximo e não inclui uma estimativa de VRAM. Não promover como RC até validar som e continuidade no aparelho, qualidade de baixo em mais gravações, pressões de recurso durante a reprodução e relay em preview público dedicado. Modos de velocidade diferente de 1 com preservação de tom continuam usando a gravação original.
+
+
+### Comparativo no Ryzen e estado da promoção
+
+Mesma gravação de 180 s, cache novo por processo, quatro sessões residentes e duas threads por sessão. Os números abaixo usam o mesmo runtime isolado 1.24.4 e o FLAC padrão anterior à mudança de nível. Cada execução começou com um ensaio de 30 s que aqueceu o motor. O cache integral foi consultado em seguida.
+
+| Provider | 30 s, motor frio | Primeiro trecho frio | 180 s, motor quente | Primeiro trecho quente | RTF | Pico do processo | Cache de 180 s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| CPU | 24.06 s | 8.00 s | 140.75 s | 6.53 s | 0.782 | 375.0 MiB | 1605 ms |
+| DirectML | 9.01 s | 4.27 s | 33.92 s | 2.61 s | 0.188 | 391.7 MiB | 343 ms |
+
+No outro ensaio integral em DirectML foram 38,93 s para 180 s (2,26 s até o primeiro segmento). As três referências musicais mantiveram a mesma limitação de isolamento. O maior desvio no SI-SDR do baixo em relação ao CPU foi 0,11 dB. O profiler do modelo de baixo confirmou operadores no DmlExecutionProvider. A primeira tentativa em pressão ficou suspensa. A memória compartilhada da GPU não foi isolada. Nenhum dos ensaios estabelece p95, equivalência perceptual ou mudança segura do provider padrão.
+
+No primeiro comparativo DirectML de 33,92 s, as somas foram 9,75 s de inferência, 9,88 s de síntese, 8,28 s de codificação mais verificação, 2,21 s de STFT e tensores, 1,50 s de escrita e 0,59 s de overlap. O restante inclui decodificação, identificação e outros custos. Os ensaios CPU com 1–4 threads e cache parcial estão em rc-threads.json. A última repetição foi interrompida sob pressão. O ensaio de TDR alternou as superfícies em quatro pares. Os trials Stem não agendaram fontes dentro dos 7,5 s observados sob pressão, então não é possível confirmar a meta de 100 ms com inferência ativa. Sem medição térmica, de saída física ou de custo do background animado. INT8, OpenVINO, Windows ML e preservação de pitch nas quatro fontes seguem experimentais sem validação comparável.
+
+No Edge de desktop, o fixture de 20,4 s com cache completo ficou utilizável em 6,977 s após a importação, 3,534 s após playing e 1,600 s após a solicitação observada. Na tentativa anterior, sob pressão e com cache frio, a gravação chegou ao fim antes de os stems ficarem disponíveis. A tentativa de retomar no harness foi interrompida por uma pausa. Não contar esse caso como sucesso de latência. A reprodução do pacote móvel no Edge teve quatro fontes, seek e status de disponibilidade. O rollback real selecionou a versão anterior, a reinstalação retornou heartbeat e o hash do worker foi conferido (rc-rollback.json).
+
+Verificação local: 790 testes Web, 76 testes na venv do PC Node, dez testes no StemLab e dois testes do relay. O workspace Render foi consultado sem provisionar serviços. A instalação do sidecar, os testes e os benchmarks não promoveram alterações em produção.
