@@ -77,4 +77,19 @@ try{
  const normal=await browser.newPage();await normal.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
  await normal.locator('[data-module-toggle="controls"]').click();
  assert.equal(await normal.locator('[data-audio-v2-open]').count(),0);
+ const cacheHash=await normal.evaluate(async()=>{
+  const m=await import('/lib/cloud-stem-cache.js');
+  const hash=await m.stemSourceHash(new Blob(['synthetic source for cache']));
+  const files=['vocals','drums','bass','other'].map(k=>new File(['RIFFxxxxWAVE'],k+'.wav',{type:'audio/wav'}));
+  if(!await m.saveCloudStemCache(hash,{model:'BS-RoFormer',files}))throw Error('IndexedDB cache not persisted');
+  return hash;
+ });
+ await normal.reload({waitUntil:'domcontentloaded'});
+ const restored=await normal.evaluate(async hash=>{
+  const m=await import('/lib/cloud-stem-cache.js'),r=await m.readCloudStemCache(hash);
+  return r&&{model:r.model,names:r.files.map(f=>f.name),wrong:!!await m.readCloudStemCache('0'.repeat(64))};
+ },cacheHash);
+ assert.deepEqual(restored,{model:'BS-RoFormer',names:['vocals.wav','drums.wav','bass.wav','other.wav'],wrong:false});
+ console.log('RC2 cloud stem cache persisted across reload without GPU');
+
 }finally{await browser.close()}
