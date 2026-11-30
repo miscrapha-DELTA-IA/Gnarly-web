@@ -44,6 +44,16 @@ try{
        pitch:engine.snapshot.pitchSemitones,a440:amplitude(440*pitch),a660:amplitude(660*pitch)});
      }
      await engine.pause();await engine.seek(0);
+     await engine.setControls({speed:1,mode:'tape',bassDB:0,reverb:0});await engine.play();
+     const latency=[];
+     for(let k=0;k<16;k++){
+      const speed=k%2?.8:1.5,bassDB=k%2?12:0,reverb=k%2?.5:0,started=performance.now();
+      const ack=await engine.setControls({speed,mode:k%4===0?'stretch':'tape',bassDB,reverb});
+      if(ack.targetRate!==speed||ack.bassDB!==bassDB||ack.reverb!==reverb)throw Error('partial control transaction');
+      latency.push(performance.now()-started);await wait(35);
+     }
+     const controlBurst={maxAckMs:Math.max(...latency),medianAckMs:latency.sort((a,b)=>a-b)[8],position:engine.snapshot.position,underruns:engine.snapshot.underruns};
+     await engine.pause();await engine.seek(0);
      const combined=[];
      for(const mode of ['tape','stretch']){
       await engine.setPitchMode(mode,mode==='stretch'?7:0);
@@ -99,7 +109,7 @@ try{
      await engine.setStemLevel('bass',2);await wait(250);
      const stem={initialMeters,mutedMeters,stemPosition,afterGain:engine.snapshot.position,levels:engine.snapshot.stemLevels,underruns:engine.snapshot.underruns,capacity:engine.snapshot.capacityFrames,stems:engine.snapshot.stems};
      await engine.pause();
-     return {results,stretch,combined,paused:paused.position,peakPaused,sought,resumed,stream,stem};
+     return {results,stretch,combined,controlBurst,paused:paused.position,peakPaused,sought,resumed,stream,stem};
     }finally{engine.close();await ctx.close()}
    })();
   };
@@ -113,6 +123,8 @@ try{
  for(const r of data.stretch){assert.equal(r.mode,'stretch');assert.equal(r.pitch,r.semitones);assert.ok(r.advance>r.rate*.2&&r.advance<r.rate*.7,JSON.stringify(r));assert.ok(r.a440>.015&&r.a660>.015,JSON.stringify(r));}
  for(const r of data.combined){assert.equal(r.bassDB,12);assert.equal(r.reverb,.5);assert.equal(r.duration,8);assert.ok(r.advance>r.rate*.15,JSON.stringify(r));assert.ok(r.peak>.005&&r.peak<.842,JSON.stringify(r));}
  assert.ok(data.peakPaused<.001,JSON.stringify(data));assert.equal(data.sought,3);assert.ok(data.resumed>3);
+ assert.ok(data.controlBurst.position>.1&&data.controlBurst.underruns===0,JSON.stringify(data.controlBurst));
+ console.log('RC2 atomic controls latency',JSON.stringify(data.controlBurst));
  const q=data.stream;
  assert.equal(q.initial.position,0);assert.equal(q.initial.buffering,true);assert.equal(q.initial.underruns,0);
  assert.equal(q.stalled.buffering,true);assert.equal(q.stalled.underruns,1);assert.ok(q.stalled.position>0&&q.stalled.position<.5);
