@@ -311,3 +311,33 @@ test('v0.6 real Guardian package container opens lazily and rejects wrong record
  await assert.rejects(openGuardianStemReader(file,{sourceHash:'d'.repeat(64),decode}));
  await assert.rejects(openGuardianStemReader(new Blob([file,new Uint8Array([0])]),{sourceHash,decode}));
 });
+
+import {openWavPCM} from '../lib/audio-v2/wav-pcm-reader.js';
+function wavFixture(bits,code=1){
+ const n=8000,channels=2,align=channels*bits/8,bytes=new Uint8Array(56+n*align),v=new DataView(bytes.buffer);
+ const tag=(at,s)=>bytes.set(new TextEncoder().encode(s),at);
+ tag(0,'RIFF');v.setUint32(4,bytes.length-8,true);tag(8,'WAVE');tag(12,'JUNK');v.setUint32(16,3,true);
+ tag(24,'fmt ');v.setUint32(28,16,true);v.setUint16(32,code,true);v.setUint16(34,channels,true);v.setUint32(36,8000,true);v.setUint32(40,8000*align,true);v.setUint16(44,align,true);v.setUint16(46,bits,true);tag(48,'data');v.setUint32(52,n*align,true);
+ for(let i=0;i<n;i++)for(let ch=0;ch<channels;ch++){const x=(ch?-1:1)*((i%4+1)/8),p=56+i*align+ch*bits/8;
+  if(code===3)v.setFloat32(p,x,true);else if(bits===16)v.setInt16(p,x*32768,true);else if(bits===32)v.setInt32(p,x*2147483648,true);else{const y=x*8388608;bytes[p]=y&255;bytes[p+1]=(y>>8)&255;bytes[p+2]=(y>>16)&255}}
+ return new Blob([bytes]);
+}
+test('v0.8 WAV reads exact frame ranges, padded metadata and signed PCM formats',async()=>{
+ for(const [bits,code] of [[16,1],[24,1],[32,1],[32,3]]){
+  const b=wavFixture(bits,code),reader=await openWavPCM(b);
+  assert.equal(reader.totalFrames,8000);assert.equal(reader.duration,1);
+  const req={startFrame:3998,frameCount:4,sourceRate:8000,channelCount:2};
+  const [l,r]=await reader.read(req);assert.deepEqual(Array.from(l),[.375,.5,.125,.25]);assert.deepEqual(Array.from(r),[-.375,-.5,-.125,-.25]);
+  await assert.rejects(reader.read({...req,frameCount:4001}));await assert.rejects(reader.read({...req,startFrame:7999}));
+  await assert.rejects(openWavPCM(b.slice(0,b.size-1)));
+ }
+ assert.equal(await openWavPCM(new Blob(['not a RIFF file'])),null);
+});
+test('v0.8 feeder remains available after EOF and honors abort',async()=>{
+ const controller=new AbortController(),writes=[];
+ const engine={closed:false,snapshot:{streaming:true,ended:true,streamEpoch:1,sourceRate:8000,channelCount:1,totalFrames:8000,nextFrame:8000,freeFrames:2000},
+  async appendPCM(epoch,startFrame,channels){writes.push([epoch,startFrame,channels[0].length]);controller.abort()}};
+ const running=feedPCM(engine,async request=>[new Float32Array(request.frameCount)],{signal:controller.signal,keepAlive:true,pollMs:10});
+ engine.snapshot={...engine.snapshot,ended:false,streamEpoch:2,nextFrame:0};
+ await running;assert.deepEqual(writes,[[2,0,2000]]);
+});
