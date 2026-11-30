@@ -2,14 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {WebAudioEngine,playbackDSPPlan,masteringLevels,
- BASS_FREQUENCY_HZ,OUTPUT_HEADROOM_DB,REVERB_MAX_WET} from '../lib/audio-engine.js';
+ BASS_FREQUENCY_HZ,OUTPUT_HEADROOM_DB,REVERB_MAX_WET,HALL_TAPS,HALL_MAX_GAIN,peakCeilingCurve} from '../lib/audio-engine.js';
 
 const near=(actual,expected)=>assert.ok(Math.abs(actual-expected)<.0001,
  `Expected ${actual} to be near ${expected}`);
 const iPhone={userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18 like Mac OS X)',
  platform:'iPhone',maxTouchPoints:5};
 class FakeParam{
- constructor(value=0){this.value=value;this.ramps=[]}
+ constructor(value=0){this.value=value;this.ramps=[];this.holds=0}
+ cancelAndHoldAtTime(){this.holds++}
  setTargetAtTime(value,time,constant){this.value=value;this.ramps.push({value,time,constant})}
 }
 class FakeNode{
@@ -35,6 +36,7 @@ class FakeAudioContext{
  createDelay(){return new FakeNode()}
  createBiquadFilter(){return new FakeNode()}
  createDynamicsCompressor(){return new FakeNode()}
+ createWaveShaper(){return new FakeNode()}
  createAnalyser(){const n=new FakeNode();n.frequencyBinCount=512;return n}
  createBuffer(channels,frames){
   const data=Array.from({length:channels},()=>new Float32Array(frames));
@@ -126,7 +128,13 @@ test('only one stable DSP graph and one original media source, no rebuild during
   assert.equal(engine.limiter.release.value,.08);
   assert.equal(engine.eqOutput.connected.includes(engine.hall.input),false,
    'hall send is bypassed when reverb is off');
-  assert.equal(engine.hall.voices.length,4);
+  assert.equal(engine.hall.voices.length,HALL_TAPS.length);
+  assert.ok(HALL_MAX_GAIN<1,'finite reflection tap gain remains bounded');
+  assert.deepEqual([...engine.ceiling.curve],[-1,0,1]);
+  assert.ok(engine.limiter.connected.includes(engine.ceiling));
+  assert.ok(engine.ceiling.connected.includes(engine.masterGain));
+  for(const voice of engine.hall.voices){assert.deepEqual(voice.delay.connected,[voice.tap]);assert.deepEqual(voice.tap.connected,[engine.hall.output]);}
+  const ramps=engine.bassNode.gain.ramps.length;engine.setBass(0);assert.equal(engine.bassNode.gain.ramps.length,ramps,'unchanged targets must not enqueue ramps');
   const hall=engine.hall;
   engine.setBass(12);
   engine.setReverb(.4);
@@ -220,4 +228,17 @@ test('a previously saved Slowed + Reverb mix attaches Studio before first audio.
  assert.ok(preattach>=0&&start>preattach,
   'create the only Studio audio route before native playback begins');
  assert.doesNotMatch(play.slice(preattach,start),/await autoEnableStudioEffects\(/);
+});
+
+test('interrupted context recovery is serialized and never rebuilds the source',async()=>{
+ const previous=globalThis.window;globalThis.window={AudioContext:FakeAudioContext};
+ try{
+  const engine=new WebAudioEngine({paused:false},{device:{platform:'Win32'}});
+  await engine.resume();const ctx=engine.ctx;ctx.state='interrupted';let calls=0,finish;
+  ctx.resume=()=>{calls++;return new Promise(resolve=>{finish=()=>{ctx.state='running';resolve()}})};
+  const one=engine.resume(),two=engine.resume();assert.equal(calls,1);finish();await Promise.all([one,two]);
+  assert.equal(ctx.sources,1);assert.equal(engine.resumePending,null);
+  engine.setOriginalGain(5);near(engine.sourceGain.gain.value,1);
+  engine.setOriginalGain(-2);near(engine.sourceGain.gain.value,0);
+ }finally{globalThis.window=previous}
 });
