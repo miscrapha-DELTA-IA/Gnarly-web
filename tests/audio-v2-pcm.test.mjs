@@ -95,3 +95,67 @@ test('stretch mode, tape switching and seeks are bounded and retain transport in
  assert.throws(()=>t.setPitchMode('invalid'));assert.throws(()=>t.setPitchMode('stretch',13));
  assert.throws(()=>t.setPitchMode('stretch',NaN));
 });
+
+import {MasterDSP,DSP_HEADROOM,HALL_TAPS} from '../lib/audio-v2/master-dsp.js';
+
+function dspTone(hz,bass){
+ const sr=48000,d=new MasterDSP(sr);d.setEffects(bass,0);d.reset();
+ let sum=0,n=0;
+ for(let i=0;i<sr;i++){const x=.4*Math.sin(2*Math.PI*hz*i/sr);d.process(x,x);if(i>=sr/2){sum+=d.left*d.left;n++}}
+ return Math.sqrt(sum/n);
+}
+test('v0.4 compensated low shelf: relative bass boost without increasing DC gain',()=>{
+ const low=20*Math.log10(dspTone(30,12)/dspTone(30,0));
+ const high=20*Math.log10(dspTone(4000,12)/dspTone(4000,0));
+ assert.ok(low<=.01&&low> -1);assert.ok(high< -10&&high> -13);
+ console.log('v0.4 compensated EQ dB',JSON.stringify({low,high,relative:low-high}));
+});
+test('v0.4 finite stereo hall impulse decays and reset invalidates old delay samples',()=>{
+ const sr=48000,d=new MasterDSP(sr);d.setEffects(0,.5);d.reset();
+ let early=0,late=0,tail=0;
+ for(let i=0;i<sr*2;i++){
+  d.process(i===0?1:0,0);
+  const p=Math.max(Math.abs(d.left),Math.abs(d.right));
+  if(i>=sr*.025&&i<sr*.2)early=Math.max(early,p);
+  if(i>=sr*.9&&i<sr*1.3)late=Math.max(late,p);
+  if(i>sr*1.35)tail=Math.max(tail,p);
+ }
+ assert.ok(early>.001&&late>.00001);assert.ok(tail<1e-7);
+ assert.ok(HALL_TAPS.reduce((sum,t)=>sum+t[1],0)<1);
+ d.process(1,1);d.reset();
+ for(let i=0;i<sr*1.3;i++){d.process(0,0);assert.equal(d.peak,0)}
+ console.log('v0.4 hall impulse',JSON.stringify({early,late,tail}));
+});
+test('v0.4 stereo limiter protects both channels, releases smoothly and sanitizes invalid input',()=>{
+ const d=new MasterDSP(48000);d.process(3,.75);
+ assert.ok(Math.abs(d.left-DSP_HEADROOM)<1e-7);assert.ok(Math.abs(d.right/d.left-.25)<1e-7);
+ const initial=d.limiterGain;d.process(.1,.1);assert.ok(d.limiterGain>initial&&d.limiterGain<initial+.01);
+ for(let i=0;i<48000;i++)d.process(0,0);
+ assert.ok(d.limiterGain>.999);
+ d.process(NaN,Infinity);assert.equal(d.peak,0);
+ assert.throws(()=>d.setEffects(13,0));assert.throws(()=>d.setEffects(0,.51));assert.throws(()=>d.setEffects(NaN,0));
+});
+test('v0.4 combined effects survive rapid updates at all rates in tape and stretch modes',()=>{
+ const sr=48000,src=Float32Array.from({length:sr*4},(_,i)=>.85*Math.sin(i*2*Math.PI*60/sr)+.7*Math.sin(i*2*Math.PI*1000/sr));
+ const right=src.map(x=>-.7*x),l=new Float32Array(128),r=new Float32Array(128),t=new PCMTransport(sr);
+ let maxPeak=0,renderMs=0,frames=0;
+ for(const mode of ['tape','stretch'])for(const rate of [.5,.8,1,1.25,2]){
+  t.load([src,right],sr);t.setPitchMode(mode,mode==='stretch'?7:0);t.setRate(rate);t.setEffects(12,.5);t.play();
+  const start=performance.now();
+  for(let k=0;k<100;k++){
+   if(k%4===0)t.setEffects(k%8?0:12,k%8?0:.5);
+   t.render([l,r]);frames+=128;
+   for(let i=0;i<l.length;i++){
+    assert.ok(Number.isFinite(l[i])&&Number.isFinite(r[i]));
+    maxPeak=Math.max(maxPeak,Math.abs(l[i]),Math.abs(r[i]));
+   }
+  }
+  renderMs+=performance.now()-start;
+  assert.ok(Math.abs(t.currentTime-12800/sr*rate)<1e-7);assert.equal(t.duration,4);
+  t.pause();const pos=t.currentTime;
+  for(let i=0;i<4;i++)t.render([l,r]);
+  assert.equal(t.currentTime,pos);assert.ok(l.every(x=>x===0)&&r.every(x=>x===0));
+ }
+ assert.ok(maxPeak<=DSP_HEADROOM+1e-6&&maxPeak>.2);
+ console.log('v0.4 combined synthetic stress',JSON.stringify({maxPeak,peakDBFS:20*Math.log10(maxPeak),frames,renderMs,wallRatio:renderMs/(frames/sr*1000)}));
+});
