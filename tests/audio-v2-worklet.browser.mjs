@@ -43,12 +43,28 @@ try{
       stretch.push({rate,semitones,advance:engine.snapshot.position-start,mode:engine.snapshot.mode,
        pitch:engine.snapshot.pitchSemitones,a440:amplitude(440*pitch),a660:amplitude(660*pitch)});
      }
+     await engine.pause();await engine.seek(0);
+     const combined=[];
+     for(const mode of ['tape','stretch']){
+      await engine.setPitchMode(mode,mode==='stretch'?7:0);
+      for(const rate of [.5,1.25,2]){
+       await engine.seek(0);await engine.setSpeed(rate);await engine.play();
+       const start=engine.snapshot.position;
+       for(let k=0;k<12;k++){await engine.setEffects(k%2?12:0,k%2?.5:0);await wait(18)}
+       await engine.setEffects(12,.5);await wait(300);
+       const pcm=new Float32Array(meter.fftSize);meter.getFloatTimeDomainData(pcm);
+       let peak=0;for(const x of pcm){if(!Number.isFinite(x))throw Error('nonfinite effects');peak=Math.max(peak,Math.abs(x))}
+       combined.push({mode,rate,bassDB:engine.snapshot.bassDB,reverb:engine.snapshot.reverb,
+        advance:engine.snapshot.position-start,peak,duration:engine.snapshot.duration});
+       await engine.pause();
+      }
+     }
      const paused=await engine.pause();await wait(100);
      const frame=new Float32Array(meter.fftSize);meter.getFloatTimeDomainData(frame);
      const peakPaused=frame.reduce((p,x)=>Math.max(p,Math.abs(x)),0);
      await engine.seek(3);const sought=engine.snapshot.position;
      await engine.play();await wait(250);const resumed=engine.snapshot.position;
-     return {results,stretch,paused:paused.position,peakPaused,sought,resumed};
+     return {results,stretch,combined,paused:paused.position,peakPaused,sought,resumed};
     }finally{engine.close();await ctx.close()}
    })();
   };
@@ -60,6 +76,7 @@ try{
   assert.ok(r.peak>.1&&r.peak<.842,JSON.stringify(r));assert.equal(r.duration,8);
  }
  for(const r of data.stretch){assert.equal(r.mode,'stretch');assert.equal(r.pitch,r.semitones);assert.ok(r.advance>r.rate*.2&&r.advance<r.rate*.7,JSON.stringify(r));assert.ok(r.a440>.015&&r.a660>.015,JSON.stringify(r));}
+ for(const r of data.combined){assert.equal(r.bassDB,12);assert.equal(r.reverb,.5);assert.equal(r.duration,8);assert.ok(r.advance>r.rate*.15,JSON.stringify(r));assert.ok(r.peak>.005&&r.peak<.842,JSON.stringify(r));}
  assert.ok(data.peakPaused<.001,JSON.stringify(data));assert.equal(data.sought,3);assert.ok(data.resumed>3);
- console.log('GNARLY v0.3 real AudioWorklet, muted device output',JSON.stringify(data));
+ console.log('GNARLY v0.4 real AudioWorklet, muted device output',JSON.stringify(data));
 }finally{await browser.close()}
