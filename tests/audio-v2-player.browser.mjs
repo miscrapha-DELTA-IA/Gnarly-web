@@ -22,11 +22,17 @@ try{
  await page.locator('[data-v2-start]').click();
  await page.waitForFunction(()=>document.querySelector('[data-v2-status]')?.textContent==='Engine 2.0 reproduzindo',{},{timeout:20000});
  assert.match(await page.locator('[data-v2-diagnostics]').innerText(),/PCM progressivo/);
- await page.locator('[data-v2-speed]').evaluate(el=>{el.value='1.5';el.dispatchEvent(new Event('input'))});
- await page.locator('[data-v2-bass]').evaluate(el=>{el.value='12';el.dispatchEvent(new Event('input'))});
- await page.locator('[data-v2-reverb]').evaluate(el=>{el.value='.5';el.dispatchEvent(new Event('input'))});
+ await page.evaluate(async()=>{
+  const set=(name,value)=>{const el=document.querySelector('[data-v2-'+name+']');el.value=String(value);el.dispatchEvent(new Event('input'))};
+  for(let i=0;i<30;i++){set('speed',i%2?.8:1.5);set('bass',i%2?0:12);set('reverb',i%2?0:.5);await new Promise(r=>setTimeout(r,12))}
+  set('speed',1.5);set('bass',12);set('reverb',.5);
+ });
  await page.waitForTimeout(500);
  assert.equal(await page.locator('#player-audio').evaluate(a=>a.paused),true);
+ await page.locator('[data-v2-report]').click();
+ const report=JSON.parse(await page.locator('[data-v2-report-text]').inputValue());
+ assert.equal(report.rate,1.5);assert.equal(report.underruns,0);assert.equal(report.reason,null);
+ console.log('RC2 rapid UI controls',JSON.stringify(report));
  await page.locator('[data-v2-main]').click();
  await page.locator('dialog.audio-v2-lab').waitFor({state:'hidden'});
  await page.locator('#play-button').click();
