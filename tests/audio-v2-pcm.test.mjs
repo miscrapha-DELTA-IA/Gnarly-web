@@ -341,3 +341,18 @@ test('v0.8 feeder remains available after EOF and honors abort',async()=>{
  engine.snapshot={...engine.snapshot,ended:false,streamEpoch:2,nextFrame:0};
  await running;assert.deepEqual(writes,[[2,0,2000]]);
 });
+
+import {PlaybackWatchdog,localPlaybackReport} from '../lib/audio-v2/playback-watchdog.js';
+test('RC1 watchdog distinguishes stall, explicit pause, epoch changes and buffer timeout',()=>{
+ const w=new PlaybackWatchdog(),s={playing:true,ended:false,buffering:false,position:1,streamEpoch:1};
+ assert.equal(w.sample(s,0),null);assert.equal(w.sample({...s,position:1.1},2000),null);
+ assert.equal(w.sample({...s,position:1.1},4499),null);assert.equal(w.sample({...s,position:1.1},4500),'clock_stalled');
+ w.reset();assert.equal(w.sample(s,0),null);assert.equal(w.sample({...s,playing:false},3000),null);
+ assert.equal(w.sample(s,5000),null);assert.equal(w.sample({...s,streamEpoch:2},10000),null);
+ assert.equal(w.sample({...s,streamEpoch:2,buffering:true},11000),null);assert.equal(w.sample({...s,streamEpoch:2,buffering:true},22999),null);
+ assert.equal(w.sample({...s,streamEpoch:2,buffering:true},23000),'buffer_timeout');
+});
+test('RC1 diagnostics omit source paths, identifiers and audio data',()=>{
+ const r=localPlaybackReport({snapshot:{duration:12,position:4,targetRate:1.5,underruns:0,url:'blob:private',trackId:'secret'},startMs:10,firstMs:200,elapsedMs:800,sourceKind:'wav_progressive',contextRate:48000});
+ assert.equal(r.startupMs,190);assert.equal(r.position,4);assert.equal(r.version,'2.0.0-rc.1');assert.ok(!JSON.stringify(r).includes('private')&&!JSON.stringify(r).includes('secret'));
+});
