@@ -609,6 +609,49 @@ await djPage.screenshot({path:'stage79-dj-mobile.png',fullPage:true});
 assert.deepEqual(djErrors,[],'DJ must not crash Web Audio or GPU');
 await djPage.close();
 
+// Live decoder and actual app slider path: no network or copyrighted fixture.
+const effectsPage=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+const effectsErrors=[];effectsPage.on('pageerror',err=>effectsErrors.push(err.message));
+await effectsPage.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
+const longWav=Buffer.concat([wav.subarray(0,44),...Array.from({length:8},()=>wav.subarray(44))]);
+longWav.writeUInt32LE(longWav.length-8,4);longWav.writeUInt32LE(longWav.length-44,40);
+await effectsPage.locator('#audio-import').setInputFiles({name:'GNARLY - DSP Stress.wav',mimeType:'audio/wav',buffer:longWav});
+await effectsPage.waitForFunction(()=>{const a=document.querySelector('#player-audio');return !a.paused&&a.currentTime>0},{},{timeout:20000});
+const effectSource=await effectsPage.locator('#player-audio').evaluate(a=>a.currentSrc);
+await effectsPage.locator('[data-module-toggle="controls"]').click();
+const effects=await effectsPage.evaluate(async()=>{
+ const audio=document.querySelector('#player-audio');
+ const slider=(key,value,final=false)=>{
+  const el=document.querySelector('#module-controls-body [data-slider="'+key+'"]');
+  if(!el)throw Error('Missing slider '+key);
+  el.value=String(value);el.dispatchEvent(new Event('input',{bubbles:true}));
+  if(final)el.dispatchEvent(new Event('change',{bubbles:true}));
+ };
+ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),out=[];
+ for(const rate of [.8,1.25,2,1]){
+  for(let i=0;i<24;i++){
+   slider('speed',.5+(i%12)/8);slider('bass',i%2?12:0);slider('reverb',i%2?.7:0);
+   await wait(5);
+  }
+  slider('bass',12,true);slider('reverb',.7,true);slider('speed',rate,true);
+  await wait(300);
+  const before=audio.currentTime;
+  await wait(650);
+  out.push({rate,actualRate:audio.playbackRate,advance:audio.currentTime-before,paused:audio.paused,src:audio.currentSrc,duration:audio.duration,error:audio.error?.code||0});
+ }
+ slider('bass',0,true);slider('reverb',0,true);slider('speed',1,true);
+ return out;
+});
+for(const result of effects){
+ assert.equal(result.error,0);assert.equal(result.paused,false);
+ assert.ok(Math.abs(result.actualRate-result.rate)<.01,'Final slider rate must commit: '+JSON.stringify(result));
+ assert.ok(result.advance>.1,'Decoder must keep advancing during combined effects: '+JSON.stringify(result));
+ assert.equal(result.src,effectSource,'Effects must not reload the original file');
+ assert.ok(Math.abs(result.duration-32)<.1,'Effects must not alter media duration');
+}
+assert.deepEqual(effectsErrors,[]);await effectsPage.close();
+console.log('Live combined effects decoder continuity',JSON.stringify(effects.map(({src,...r})=>r)));
+
 // Stem Player: exercise the real four-file mixer with synthetic PCM, no GPU or network.
 const stemPage=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
 const stemErrors=[];stemPage.on('pageerror',err=>stemErrors.push(err.message));
