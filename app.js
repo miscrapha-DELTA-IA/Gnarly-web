@@ -507,7 +507,7 @@ function signalPlaybackMetric(event,code=0){
 }
 const state={
   tracks:[],queue:[],current:null,playing:false,searchResults:[],searchTerm:'',
-  playerSurfaceMode:guardianGrant?'stem':normalizePlayerSurfaceMode(getSetting('playerSurfaceMode','turbulent')),
+  playerSurfaceMode:normalizePlayerSurfaceMode(guardianGrant?'stem':getSetting('playerSurfaceMode','turbulent')),
   theme:getSetting('theme','ACID'),reaction:getSetting('reaction','FLUIDO'),experience:getSetting('experience','original'),previousTheme:getSetting('previousTheme','ACID'),visualTab:'theme',
   gnarly2LockColors:getSetting('gnarly2LockColors','no')==='yes',
   gnarly2LockExperience:getSetting('gnarly2LockExperience','no')==='yes',
