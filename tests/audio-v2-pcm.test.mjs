@@ -159,3 +159,76 @@ test('v0.4 combined effects survive rapid updates at all rates in tape and stret
  assert.ok(maxPeak<=DSP_HEADROOM+1e-6&&maxPeak>.2);
  console.log('v0.4 combined synthetic stress',JSON.stringify({maxPeak,peakDBFS:20*Math.log10(maxPeak),frames,renderMs,wallRatio:renderMs/(frames/sr*1000)}));
 });
+
+import {PCMRing,streamFormat} from '../lib/audio-v2/pcm-ring.js';
+import {buildSincTable} from '../lib/audio-v2/sinc-resampler.js';
+import {feedPCM} from '../lib/audio-v2/pcm-feeder.js';
+const streamSR=48000;
+function streamTransport(totalFrames,channelCount=1,capacitySeconds=1){
+ const t=new PCMTransport(streamSR);
+ t.beginStream({sourceRate:streamSR,totalFrames,channelCount,capacitySeconds},buildSincTable(streamSR,streamSR));
+ return t;
+}
+function appendFixture(t,source,max=24000){
+ const start=t.ring.end,count=Math.min(max,t.ring.free,t.frames-start);
+ if(count>0)t.appendPCM(t.streamEpoch,start,source.map(c=>c.subarray(start,start+count)));
+ return count;
+}
+test('v0.5 ring enforces capacity, ordering and contiguous wraparound',()=>{
+ const f=streamFormat({sourceRate:8000,channelCount:2,totalFrames:24000,capacitySeconds:1}),r=new PCMRing(f);
+ const chunk=start=>[Float32Array.from({length:4000},(_,i)=>start+i),Float32Array.from({length:4000},(_,i)=>-(start+i))];
+ r.append(0,chunk(0));r.append(4000,chunk(4000));assert.equal(r.free,0);
+ assert.throws(()=>r.append(8000,chunk(8000)));assert.throws(()=>r.append(4000,chunk(4000)));
+ r.reclaim(7000);r.append(8000,chunk(8000));
+ assert.equal(r.end,12000);assert.ok(r.end-r.start<=r.capacity);
+ for(let i=r.start;i<r.end;i++){assert.equal(r.channels[0][i%r.capacity],i);assert.equal(r.channels[1][i%r.capacity],-i)}
+ assert.throws(()=>streamFormat({sourceRate:48000,channelCount:2,totalFrames:100,capacitySeconds:99}));
+});
+test('v0.5 startup buffering and underrun freeze source clock; refill resumes without skipping',()=>{
+ const source=[Float32Array.from({length:streamSR*3},(_,i)=>.4*Math.sin(i*2*Math.PI*440/streamSR))];
+ const t=streamTransport(source[0].length),out=new Float32Array(128);t.play();t.render([out]);
+ assert.equal(t.currentTime,0);assert.equal(t.underruns,0);assert.ok(t.buffering);assert.ok(out.every(x=>x===0));
+ appendFixture(t,source);
+ for(let i=0;i<300&&!t.underruns;i++)t.render([out]);
+ assert.equal(t.underruns,1);assert.ok(t.buffering);assert.ok(t.currentTime>0&&t.currentTime<.5);
+ const frozen=t.position;
+ for(let i=0;i<16;i++)t.render([out]);
+ assert.equal(t.position,frozen);assert.ok(out.every(x=>x===0));
+ appendFixture(t,source);t.render([out]);assert.equal(t.buffering,false);assert.equal(t.position,frozen+128);
+ const oldEpoch=t.streamEpoch;t.seek(1.5);assert.equal(t.currentTime,1.5);assert.ok(t.buffering);
+ assert.throws(()=>t.appendPCM(oldEpoch,t.ring.end,[new Float32Array(128)]));
+ appendFixture(t,source);appendFixture(t,source);t.render([out]);assert.equal(t.buffering,false);assert.ok(t.currentTime>1.5);
+ t.pause();const paused=t.position;t.render([out]);assert.equal(t.position,paused);
+ console.log('v0.5 underrun recovery',JSON.stringify({frozenSeconds:frozen/streamSR,resumedFrames:128,underruns:t.underruns,capacityBytes:t.ring.capacity*4}));
+});
+test('v0.5 progressive and full-file render match across ring wraps in tape and stretch modes',()=>{
+ const sr=streamSR,frames=sr*3,source=[Float32Array.from({length:frames},(_,i)=>.35*Math.sin(i*2*Math.PI*440/sr)+.15*Math.sin(i*2*Math.PI*93/sr)),Float32Array.from({length:frames},(_,i)=>.3*Math.cos(i*2*Math.PI*660/sr))];
+ for(const [mode,rate] of [['tape',2],['stretch',.8],['stretch',2]]){
+  const streamed=streamTransport(frames,2),full=new PCMTransport(sr);full.load(source,sr);
+  for(const t of [streamed,full]){t.setPitchMode(mode,mode==='stretch'?7:0);t.setRate(rate);t.setEffects(8,.3);t.play()}
+  appendFixture(streamed,source);appendFixture(streamed,source);
+  const l=new Float32Array(256),r=new Float32Array(256),a=new Float32Array(256),b=new Float32Array(256);
+  let maxError=0,blocks=0;
+  while(!streamed.ended&&blocks++<1500){
+   if(streamed.ring.free>=12000||frames-streamed.ring.end<=streamed.ring.free)appendFixture(streamed,source);
+   streamed.render([l,r]);full.render([a,b]);
+   for(let i=0;i<l.length;i++)maxError=Math.max(maxError,Math.abs(l[i]-a[i]),Math.abs(r[i]-b[i]));
+   assert.equal(streamed.position,full.position);
+   assert.equal(streamed.underruns,0);
+  }
+  assert.equal(streamed.ended,true);assert.equal(streamed.currentTime,3);assert.equal(streamed.ring.end,frames);
+  assert.ok(maxError<1e-6,JSON.stringify({mode,rate,maxError}));
+  console.log('v0.5 full/stream parity',JSON.stringify({mode,rate,maxError,blocks,capacityBytes:streamed.ring.capacity*8}));
+ }
+});
+test('v0.5 feeder discards stale reads after seek and appends only current-generation credit',async()=>{
+ const controller=new AbortController(),calls=[],writes=[];
+ const engine={closed:false,snapshot:{streaming:true,ended:false,streamEpoch:1,sourceRate:8000,channelCount:1,totalFrames:8000,nextFrame:0,freeFrames:2000},
+  async appendPCM(epoch,startFrame,channels){writes.push({epoch,startFrame,count:channels[0].length});controller.abort()}};
+ await feedPCM(engine,async request=>{
+  calls.push(request.epoch);
+  if(request.epoch===1)engine.snapshot={...engine.snapshot,streamEpoch:2,nextFrame:3000};
+  return [new Float32Array(request.frameCount)];
+ },{signal:controller.signal});
+ assert.deepEqual(calls,[1,2]);assert.deepEqual(writes,[{epoch:2,startFrame:3000,count:2000}]);
+});
