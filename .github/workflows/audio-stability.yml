@@ -1,0 +1,29 @@
+name: GNARLY independent audio stability
+on:
+  push:
+    branches: ['fix/bounded-audio-effects']
+  pull_request:
+    paths:
+      - 'lib/audio-engine.js'
+      - 'app.js'
+      - 'tests/audio-stability.browser.mjs'
+      - '.github/workflows/audio-stability.yml'
+jobs:
+  audio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: node --test tests/swift-parity-audio.test.mjs tests/stream-studio-quick-playlist.test.mjs
+      - run: npm run build:pages
+      - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory dist >/tmp/gnarly-audio-test.log 2>&1 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8765/ >/dev/null && break; sleep 1; done
+          node tests/audio-stability.browser.mjs
