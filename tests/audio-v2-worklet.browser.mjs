@@ -64,7 +64,27 @@ try{
      const peakPaused=frame.reduce((p,x)=>Math.max(p,Math.abs(x)),0);
      await engine.seek(3);const sought=engine.snapshot.position;
      await engine.play();await wait(250);const resumed=engine.snapshot.position;
-     return {results,stretch,combined,paused:paused.position,peakPaused,sought,resumed};
+     await engine.pause();await engine.setSpeed(1);await engine.setPitchMode('stretch',0);
+     await engine.beginStream({sourceRate:sr,channelCount:2,totalFrames:sr*3,capacitySeconds:1});
+     const push=async()=>{
+      const s=engine.snapshot,count=Math.min(Math.floor(sr*.5),s.freeFrames,s.totalFrames-s.nextFrame);
+      if(count<=0)return;
+      const channels=Array.from({length:2},(_,ch)=>Float32Array.from({length:count},(_,i)=>.4*Math.sin(2*Math.PI*(ch?660:440)*(s.nextFrame+i)/sr)));
+      return engine.appendPCM(s.streamEpoch,s.nextFrame,channels);
+     };
+     await engine.play();await wait(120);
+     const initial={position:engine.snapshot.position,buffering:engine.snapshot.buffering,underruns:engine.snapshot.underruns};
+     await push();await wait(850);
+     const stalled={position:engine.snapshot.position,buffering:engine.snapshot.buffering,underruns:engine.snapshot.underruns};
+     await wait(160);const frozen=engine.snapshot.position;
+     await push();await wait(180);const recovered=engine.snapshot.position;
+     const epoch=engine.snapshot.streamEpoch;await engine.seek(1.5);
+     let staleRejected=false;try{await engine.appendPCM(epoch,engine.snapshot.nextFrame,[new Float32Array(10),new Float32Array(10)])}catch{staleRejected=true}
+     const seekPosition=engine.snapshot.position;
+     await push();await push();await wait(180);
+     const stream={initial,stalled,frozen,recovered,seekPosition,staleRejected,afterSeek:engine.snapshot.position,capacityFrames:engine.snapshot.capacityFrames,duration:engine.snapshot.duration};
+     await engine.pause();
+     return {results,stretch,combined,paused:paused.position,peakPaused,sought,resumed,stream};
     }finally{engine.close();await ctx.close()}
    })();
   };
@@ -78,5 +98,10 @@ try{
  for(const r of data.stretch){assert.equal(r.mode,'stretch');assert.equal(r.pitch,r.semitones);assert.ok(r.advance>r.rate*.2&&r.advance<r.rate*.7,JSON.stringify(r));assert.ok(r.a440>.015&&r.a660>.015,JSON.stringify(r));}
  for(const r of data.combined){assert.equal(r.bassDB,12);assert.equal(r.reverb,.5);assert.equal(r.duration,8);assert.ok(r.advance>r.rate*.15,JSON.stringify(r));assert.ok(r.peak>.005&&r.peak<.842,JSON.stringify(r));}
  assert.ok(data.peakPaused<.001,JSON.stringify(data));assert.equal(data.sought,3);assert.ok(data.resumed>3);
- console.log('GNARLY v0.4 real AudioWorklet, muted device output',JSON.stringify(data));
+ const q=data.stream;
+ assert.equal(q.initial.position,0);assert.equal(q.initial.buffering,true);assert.equal(q.initial.underruns,0);
+ assert.equal(q.stalled.buffering,true);assert.equal(q.stalled.underruns,1);assert.ok(q.stalled.position>0&&q.stalled.position<.5);
+ assert.equal(q.frozen,q.stalled.position);assert.ok(q.recovered>q.frozen);assert.equal(q.seekPosition,1.5);
+ assert.ok(q.staleRejected);assert.ok(q.afterSeek>1.5);assert.equal(q.capacityFrames,48000);assert.equal(q.duration,3);
+ console.log('GNARLY v0.5 real AudioWorklet, muted device output',JSON.stringify(data));
 }finally{await browser.close()}
