@@ -63,3 +63,35 @@ test('pause, seek, rapid transport commands and resume have bounded discontinuit
   assert.ok(block.every(x=>Number.isFinite(x)&&Math.abs(x)<=.841396));
  }
 });
+
+function stretchTone(rate,semitones=0){
+ const sr=48000,t=new PCMTransport(sr),src=Float32Array.from({length:sr*3},(_,i)=>.4*Math.sin(2*Math.PI*440*i/sr));
+ const anti=src.map(x=>-x);
+ t.load([src,anti],sr);t.setRate(rate);t.setPitchMode('stretch',semitones);t.play();
+ const l=new Float32Array(sr),r=new Float32Array(sr);
+ const start=performance.now();t.render([l,r]);const elapsed=performance.now()-start;
+ assert.ok(Math.abs(t.currentTime-rate)<1e-7);assert.equal(t.duration,3);
+ assert.ok(l.every((x,i)=>Number.isFinite(x)&&Math.abs(x+r[i])<1e-6));
+ let crossings=0;for(let i=4801;i<l.length;i++)if(l[i-1]<=0&&l[i]>0)crossings++;
+ const measured=crossings/.9,expected=440*2**(semitones/12);
+ assert.ok(Math.abs(measured-expected)<expected*.025+2,JSON.stringify({rate,semitones,measured,expected}));
+ assert.ok(rms(l.subarray(4800))>.13);
+ return {rate,semitones,measured,expected,renderMs:Math.round(elapsed*100)/100};
+}
+test('WSOLA preserves 440 Hz across tempos with one stereo-linked grain selection',()=>{
+ const results=[.5,.8,1,1.25,2].map(rate=>stretchTone(rate));
+ console.log('v0.3 synthetic pitch-preserving tempo',JSON.stringify(results));
+});
+test('independent pitch changes retain the same source-time clock',()=>{
+ console.log('v0.3 synthetic independent pitch',JSON.stringify([stretchTone(.8,-12),stretchTone(1.25,7),stretchTone(1.5,12)]));
+});
+test('stretch mode, tape switching and seeks are bounded and retain transport invariants',()=>{
+ const t=new PCMTransport(48000);t.load([buffer(96000)],48000);t.play();
+ const out=new Float32Array(512);t.render([out]);let prev=out.at(-1);
+ t.setPitchMode('stretch');t.setRate(1.5);t.render([out]);assert.ok(Math.abs(out[0]-prev)<1e-6);
+ t.seek(.75);t.render([out]);assert.ok(t.currentTime>.75);
+ t.pause();const pos=t.currentTime;t.render([out]);assert.equal(t.currentTime,pos);assert.equal(out.at(-1),0);
+ t.setPitchMode('tape');t.play();t.render([out]);assert.ok(t.currentTime>pos);
+ assert.throws(()=>t.setPitchMode('invalid'));assert.throws(()=>t.setPitchMode('stretch',13));
+ assert.throws(()=>t.setPitchMode('stretch',NaN));
+});
