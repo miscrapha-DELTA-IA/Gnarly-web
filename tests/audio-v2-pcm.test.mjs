@@ -233,7 +233,7 @@ test('v0.5 feeder discards stale reads after seek and appends only current-gener
  assert.deepEqual(calls,[1,2]);assert.deepEqual(writes,[{epoch:2,startFrame:3000,count:2000}]);
 });
 
-import {GuardianStemReader,GUARDIAN_RATE,GUARDIAN_SEGMENT_FRAMES} from '../lib/audio-v2/guardian-stem-reader.js';
+import {GuardianStemReader,openGuardianStemReader,GUARDIAN_RATE,GUARDIAN_SEGMENT_FRAMES} from '../lib/audio-v2/guardian-stem-reader.js';
 import {STEM_ORDER} from '../lib/audio-v2/pcm-transport.js';
 import {createHash} from 'node:crypto';
 test('v0.6 four stereo stems use one clock, common grain decisions and independent meters',()=>{
@@ -296,4 +296,18 @@ test('v0.6 Guardian adapter validates hash, source identity, exact frames, scale
  }
  assert.throws(()=>streamFormat({sourceRate:48000,channelCount:8,totalFrames:100}));
  assert.throws(()=>streamFormat({sourceRate:192000,channelCount:8,layout:'stems',totalFrames:100,capacitySeconds:8}));
+});
+
+test('v0.6 real Guardian package container opens lazily and rejects wrong recording or trailing bytes',async()=>{
+ const sourceHash='c'.repeat(64),files=STEM_ORDER.map((_,i)=>new Uint8Array([i+1]));
+ const sha=Object.fromEntries(STEM_ORDER.map((k,i)=>[k,createHash('sha256').update(files[i]).digest('hex')]));
+ const manifest=new TextEncoder().encode(JSON.stringify({source:sourceHash,frames:100,segments:[{start:0,frames:100,scale:1,sizes:[1,1,1,1],sha}]}));
+ const header=new Uint8Array(16);header.set(new TextEncoder().encode('GNSTEM01'));new DataView(header.buffer).setBigUint64(8,BigInt(manifest.length),true);
+ const file=new Blob([header,manifest,...files]);let decoded=0;
+ const decode=async bytes=>{decoded++;return {sampleRate:GUARDIAN_RATE,numberOfChannels:2,length:100,getChannelData:()=>new Float32Array(100).fill(new Uint8Array(bytes)[0]/10)}};
+ const reader=await openGuardianStemReader(file,{sourceHash,decode});assert.equal(decoded,0);
+ const result=await reader.read({startFrame:10,frameCount:10,sourceRate:GUARDIAN_RATE,channelCount:8});
+ assert.equal(decoded,4);assert.ok(Math.abs(result[6][0]-.4)<1e-6);
+ await assert.rejects(openGuardianStemReader(file,{sourceHash:'d'.repeat(64),decode}));
+ await assert.rejects(openGuardianStemReader(new Blob([file,new Uint8Array([0])]),{sourceHash,decode}));
 });
