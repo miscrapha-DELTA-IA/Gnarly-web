@@ -19,6 +19,7 @@ try{
  assert.equal(await page.locator('#player-audio').evaluate(a=>a.paused),true);
  await page.locator('[data-v2-start]').click();
  await page.waitForFunction(()=>document.querySelector('[data-v2-status]')?.textContent==='Engine 2.0 reproduzindo',{},{timeout:20000});
+ assert.match(await page.locator('[data-v2-diagnostics]').innerText(),/PCM progressivo/);
  await page.locator('[data-v2-speed]').evaluate(el=>{el.value='1.5';el.dispatchEvent(new Event('input'))});
  await page.locator('[data-v2-bass]').evaluate(el=>{el.value='12';el.dispatchEvent(new Event('input'))});
  await page.locator('[data-v2-reverb]').evaluate(el=>{el.value='.5';el.dispatchEvent(new Event('input'))});
@@ -33,7 +34,7 @@ try{
  assert.equal(await page.locator('dialog.audio-v2-lab').count(),0);
  const classic=await page.locator('#player-audio').evaluate(a=>({position:a.currentTime,duration:a.duration,paused:a.paused}));
  assert.equal(classic.duration,16);assert.deepEqual(errors,[]);
- console.log('v0.7 actual player handoff',JSON.stringify(classic));
+ console.log('v0.8 progressive WAV player handoff',JSON.stringify(classic));
  const normal=await browser.newPage();await normal.goto('http://127.0.0.1:8765/',{waitUntil:'domcontentloaded'});
  await normal.locator('[data-module-toggle="controls"]').click();
  assert.equal(await normal.locator('[data-audio-v2-open]').count(),0);
