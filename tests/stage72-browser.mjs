@@ -27,6 +27,45 @@ assert.ok(startup.js.length<=2&&startup.js.every(x=>
  'Only minified core and one shared chunk may load before interactions: '+JSON.stringify(startup));
 console.log('GNARLY cold-page startup topology',JSON.stringify(startup));
 
+// Real offline Web Audio rendering; never send these stress signals to speakers.
+const effectStress=await page.evaluate(async()=>{
+ const {createAlgorithmicHall,masteringLevels,peakCeilingCurve,OUTPUT_HEADROOM_DB}=await import('./lib/audio-engine.js');
+ const sr=48000,n=sr*3,results=[];
+ for(const rate of [.5,.8,1,1.25,2]){
+  const ctx=new OfflineAudioContext(1,n,sr),source=ctx.createBufferSource();
+  const buffer=ctx.createBuffer(1,sr,sr),data=buffer.getChannelData(0);
+  for(let i=0;i<data.length;i++)data[i]=.92*Math.sin(2*Math.PI*60*i/sr)+.07*Math.sin(2*Math.PI*2200*i/sr);
+  source.buffer=buffer;source.playbackRate.value=rate;
+  const bass=ctx.createBiquadFilter();bass.type='lowshelf';bass.frequency.value=120;
+  const eq=ctx.createGain(),dry=ctx.createGain(),wet=ctx.createGain(),hall=createAlgorithmicHall(ctx);
+  const mix=ctx.createGain(),limit=ctx.createDynamicsCompressor(),ceiling=ctx.createWaveShaper(),master=ctx.createGain();
+  const levels=masteringLevels({bass:12,reverb:.7});
+  bass.gain.value=levels.bassDB;eq.gain.value=levels.eqCompensation;dry.gain.value=levels.dry;wet.gain.value=levels.wet;
+  limit.threshold.value=-2;limit.knee.value=0;limit.ratio.value=16;limit.attack.value=.003;limit.release.value=.08;
+  ceiling.curve=peakCeilingCurve();master.gain.value=levels.outputGain;
+  source.connect(bass);bass.connect(eq);eq.connect(dry);dry.connect(mix);eq.connect(hall.input);hall.output.connect(wet);wet.connect(mix);
+  mix.connect(limit);limit.connect(ceiling);ceiling.connect(master);master.connect(ctx.destination);
+  source.start();
+  // Stress rapid changes and transitions of both controls.
+  for(let j=0;j<100;j++){
+   const at=.1+j*.004,plan=masteringLevels({bass:j%2?12:0,reverb:j%2?.7:0});
+   bass.gain.setTargetAtTime(plan.bassDB,at,.03);eq.gain.setTargetAtTime(plan.eqCompensation,at,.03);
+   dry.gain.setTargetAtTime(plan.dry,at,.022);wet.gain.setTargetAtTime(plan.wet,at,.022);
+  }
+  const pcm=(await ctx.startRendering()).getChannelData(0);let peak=0,tail=0,finite=true;
+  for(let i=0;i<pcm.length;i++){finite=finite&&Number.isFinite(pcm[i]);peak=Math.max(peak,Math.abs(pcm[i]));if(i>sr*2.8)tail=Math.max(tail,Math.abs(pcm[i]))}
+  results.push({rate,peak,tail,finite,ceiling:Math.pow(10,OUTPUT_HEADROOM_DB/20)});
+ }
+ return results;
+});
+for(const result of effectStress){
+ assert.ok(result.finite,'DSP stress must produce finite PCM');
+ assert.ok(result.peak<=result.ceiling+.0001,'Combined effects exceeded sample ceiling: '+JSON.stringify(result));
+ assert.ok(result.peak>.005,'DSP stress must not be silent');
+ assert.ok(result.tail<.001,'Finite reverb tail must decay: '+JSON.stringify(result));
+}
+console.log('Bounded combined DSP offline stress',JSON.stringify(effectStress));
+
 // The compact lyrics HUD must never translate the player when a new line
 // renders. iOS lyric typography must wrap, not ellipsize/clamp the stanza.
 const compactKaraoke=await page.evaluate(async()=>{
