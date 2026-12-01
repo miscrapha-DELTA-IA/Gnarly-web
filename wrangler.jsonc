@@ -4,6 +4,7 @@
   "main": "./src/worker.js",
   "compatibility_date": "2026-10-25",
   "compatibility_flags": ["enable_request_signal"],
+  "build": { "command": "npm run build:pages" },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
@@ -17,6 +18,11 @@
     "bindings": [
       {"name": "KARAOKE_ROOMS", "class_name": "KaraokeRoom"}
     ]
+  },
+  "previews": {
+    "durable_objects": {
+      "bindings": [{ "name": "KARAOKE_ROOMS", "class_name": "KaraokeRoom" }]
+    }
   },
   "migrations": [
     {"tag": "karaoke-room-v1", "new_sqlite_classes": ["KaraokeRoom"]}

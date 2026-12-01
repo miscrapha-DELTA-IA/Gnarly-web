@@ -55,3 +55,44 @@ User reports real playback stutter, controls not responding simultaneously and d
 
 ## RC2 device feedback and cloud quota recovery
 User confirmed speed/reverb/bass work on RC2 preview; stem separation reached the existing Stem Player but was not auditioned because track was skipped and cloud quota exhausted. RC2 acceptance and integrity passed at 2a9dbde; iPod cancelled. Existing cloud path cleared mixer on selection with no saved result. Added one recent complete separation per origin, 256 MiB cap, exact SHA256 of original source, IndexedDB best effort with in-session fallback; checked before any new GPU admission, no automatic charge or upload. New cache cannot recover a result already discarded before this change. Partial/in-flight cancellations not cached; provider quota cannot be restored. Cloud path is still the existing classic mixer, not proof of automatic Guardian/v2 handoff. Codex branches unchanged. Cache unit/browser persistence validation and new preview pending; no production merge.
+
+## Integração progressiva do Guardian com a RC2
+
+A branch `feat/guardian-pcm-integration` parte de `96316359` do PR #172. O PR #173 aponta para essa branch RC2. A implementação reaproveita o protocolo de pasta e relay do Web #170, a superfície opaca do #166 e o sidecar do NightcoreLab #210 (`68f8e159`). O fluxo de nuvem continua manual. Nenhum teste desta integração solicitou separação ao Hugging Face.
+
+### Reprodução e pareamento
+
+No preview, use `?audio-v2=1`, escolha o Stem Player e, em Música, clique em **Conectar Guardian local**. No Edge ou Chrome, autorize a pasta `GNARLY_StemLab/Guardian Stems`. Importe um arquivo local ou selecione uma cópia offline. O navegador lembra o handle em IndexedDB e reconsulta a permissão. Uma gravação correspondente no PC evita recopiar o original. O teste no PC usou saída silenciada.
+
+O elemento nativo inicia a faixa. O motor prepara o ring com o original na posição corrente. Depois de pré-carregar, pausa a saída nativa e adota a posição do elemento dentro do intervalo já residente. Há um único worklet e uma saída estéreo. O leitor assíncrono verifica o SHA-256 da gravação, timeline e hashes dos quatro FLACs. Entrega oito canais na ordem voz, bateria, baixo e outros. Se o segmento ainda não chegou, o leitor entrega o original. Uma máscara de transição no ring encaminha o sinal original fora dos faders e mantém inativos os medidores sem stems. O transporte aplica a mesma seleção de grãos WSOLA aos oito canais e usa o master DSP da RC2. O feeder respeita os créditos e a época de stream. A leitura em segundo plano mantém no máximo três segmentos decodificados e limita a antecedência da alimentação progressiva. A aba guarda apenas o identificador do seu pedido de pasta para recuperar o lease após reload. O relay mantém a prova do convite em memória e não recebe credenciais do PC no frontend.
+
+A leitura direta do WAV a 44,1 kHz é incremental. Para outros sample rates e formatos comprimidos, a integração usa o decoder do navegador a 44,1 kHz com teto conservador de 32 MiB de entrada e 64 MiB de PCM decodificado. Divergências de tamanho ou duração deixam o original em reprodução. O caminho ao vivo herda as limitações da RC2 em segundo plano e na tela bloqueada. A persistência principal é o SQLite no PC. Não há cache persistente de segmentos de um convite no telefone.
+
+### Resultados observados no Ryzen 5 5500U
+
+| Medida | Resultado |
+|---|---:|
+| CPU instalado, arquivo de 30 s, motor frio, cache vazio | 23,38 s |
+| Primeiro segmento frio de 30 s | 8,70 s |
+| CPU instalado, faixa de 180 s, motor aquecido, cache vazio | 95,37 s |
+| Primeiro segmento quente de 180 s | 7,07 s |
+| RTF, pico de working set e leitura integral do cache de 180 s | 0,530 / 378,09 MiB / 390 ms |
+| Edge com cache, primeiro RMS real após início nativo, quatro execuções | 4,64–8,71 s |
+| TDR mediano original (importação até playing), superfície clássica / Stem | 312 ms / 221 ms |
+| Diferença mediana pareada de TDR, quatro pares | −39 ms |
+
+O maior aumento individual do TDR foi 1,75 s. O resultado não demonstra estabilidade do limite de 100 ms. O benchmark do worker mede até a publicação no cache; o de navegador inclui pareamento já concedido, handoff, leitura, SHA, decodificação e alimentação do ring. Não comparar diretamente com a disponibilidade de faders do mixer anterior. O teste de 180 s usou as 20 janelas e a estratégia v4, sem alteração do backend ONNX para esta integração. O ensaio experimental anterior de DirectML chegou a 33,20 s e permanece separado do runtime instalado. O pior SI-SDR do baixo, −14,77 dB, foi reproduzido em FP32 e melhorou para −4,49 dB com a rede de baixo MDX no mesmo excerto. A recuperação numérica v4 repetiu em FP32 as quatro fontes na janela problemática e coincidiu com a referência integral FP32.
+
+No Edge com o Guardian local, houve RMS pós-fader real, mute independente do baixo, pausa, retomada, seek, Speed 1,25×, Bass 6 dB, Reverb 0,2 e troca para modo tape. A seleção da próxima faixa voltou a iniciar o original. Nenhum snapshot observado mostrou worklet em reprodução simultânea com o elemento nativo. O teste de cache frio curto registrou fallback original sob pressão. Um ensaio subsequente com cache vazio também encontrou a proteção de espaço livre do PC. O teste sintético verificou que o original permanece audível com os quatro faders em zero durante fallback, e que os stems permanecem mudos após a transição. O CI Chromium/WebKit exercitou FLAC real, worklet, ganho e entrega atrasada pelo leitor ao vivo. Isso não substitui escuta em Windows ou Safari físico.
+
+O ensaio de relay usou o preview Web com interceptação de rede exclusivamente para o FastAPI de teste em loopback, autenticação de teste e interrupção induzida. O cliente recebeu 202 e depois 200 para os segmentos, retomou a entrega e recebeu 409 após trocar para gravação diferente. Não foi implantado backend em produção. Para o teste no iPhone, copie `clinic-a.wav` e `clinic-a.gstem` de `outputs/iphone-local` para Arquivos. Importe o WAV no Safari, abra Audio Engine 2.0 no painel Música, selecione o pacote e toque em Iniciar motor. Teste um fader por vez, busque 11 s e alterne Speed e Pitch. A entrega ao vivo pelo iPhone ainda requer um backend GNARLY de preview e validação física.
+
+### Atualização, rollback e continuidade
+
+Na branch `feat/adaptive-onnx-guardian` do NightcoreLab, execute como usuário:
+
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\pc-node\stem-engine\install-sidecar.ps1
+~~~
+
+Para retornar ao sidecar previamente instalado, use o mesmo comando com `-Rollback`. O teste de rollback selecionou a versão anterior e verificou heartbeat ao reinstalar. Para retornar ao player clássico, abra o site sem o parâmetro experimental e sem convite. Para reproduzir a RC2 isolada, use o preview do PR #172. Registros de medição estão em `outputs/integration-cpu.json`, `integration-edge-hit.json`, `integration-edge-miss.json`, `integration-tdr-final.json` e `integration-relay.json` no workspace de 28/11. O primeiro ensaio de TDR expôs o lease órfão após reload; seu reteste completou os oito trials. O benchmark pode ser repetido com `pc-node/stem-engine/benchmark_provider.py` do #210 e os scripts `work/integration-*.cjs`. O diretório `outputs/listening` contém os excertos e todas as fontes no mesmo ganho para escuta local.

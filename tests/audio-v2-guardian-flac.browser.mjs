@@ -40,7 +40,9 @@ try{
     await e.setPreservePitch(true);await e.setSpeed(.8);await e.play();
     await new Promise(r=>setTimeout(r,550));
     const before=e.snapshot;
-    await e.setStemLevel('vocals',0);await new Promise(r=>setTimeout(r,450));
+    await e.setStemLevel('vocals',0);
+    const limit=performance.now()+1200;
+    while(e.snapshot.stemRMS[0]>=.004 && performance.now()<limit)await new Promise(r=>setTimeout(r,20));
     const after=e.snapshot;
     return {rms,decodeMs,before:{position:before.position,meters:before.stemRMS},after:{position:after.position,meters:after.stemRMS,underruns:after.underruns,duration:after.duration}};
    }finally{controller.abort();e.close();if(feed)await feed.catch(()=>{});await ctx.close()}
@@ -52,4 +54,35 @@ try{
  assert.ok(r.after.position>r.before.position&&r.after.meters[0]<.004&&r.after.meters.slice(1).every(x=>x>.01),JSON.stringify(r));
  assert.equal(r.after.duration,2);assert.equal(r.after.underruns,0);
  console.log('v0.8 genuine FLAC Guardian package acceptance',JSON.stringify(r));
+ // Exercise the live adapter with real FLAC and a delayed authenticated-protocol response.
+ const desc=Buffer.from(JSON.stringify({start:0,frames,scale:2,sha,sizes:files.map(f=>f.length)}));
+ const length=Buffer.alloc(4);length.writeUInt32LE(desc.length);
+ const packet=Buffer.concat([length,desc,...files]);
+ let requests=0;
+ await page.route('**/v1/stem-shares/live-fixture',async route=>{
+  assert.equal(route.request().postDataJSON().sha,sourceHash);
+  if(++requests===1)return route.fulfill({status:202,body:''});
+  return route.fulfill({body:packet,headers:{'Content-Type':'application/octet-stream','Content-Length':String(packet.length)}});
+ });
+ const live=await page.evaluate(async frames=>{
+  const {liveGuardianReader}=await import('/lib/audio-v2/live-guardian.js');
+  const signal=new AbortController(),original={totalFrames:frames,channelCount:2,
+   read:({frameCount})=>[new Float32Array(frameCount).fill(.1),new Float32Array(frameCount).fill(.1)]};
+  const reader=liveGuardianReader({original,source:new Blob(['GNARLY synthetic FLAC fixture v0.8']),
+   grant:{id:'live-fixture',token:'fixture'},signal:signal.signal,onStatus:()=>{},
+   snapshot:()=>({position:0,playing:true,rate:1,streamEpoch:3})});
+  try{
+   const req={startFrame:0,frameCount:4096,epoch:3,signal:signal.signal};
+   const dry=await reader.read(req);
+   const until=performance.now()+8000;
+   let wet;
+   while(performance.now()<until){
+    wet=await reader.read(req);
+    if(wet.blend.includes(255))break;
+    await new Promise(r=>setTimeout(r,50));
+   }
+   return {dry:dry.blend.every(v=>v===0)&&dry.channels[0][0]>.09,wet:wet.blend.includes(255),channels:wet.channels.length};
+  }finally{signal.abort()}
+ },frames);
+ assert.deepEqual(live,{dry:true,wet:true,channels:8});assert.ok(requests>=2);
 }finally{await browser.close()}

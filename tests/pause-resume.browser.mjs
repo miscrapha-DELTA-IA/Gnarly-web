@@ -15,7 +15,7 @@ try{
  const context=await browser.newContext({viewport:{width:1100,height:1000},serviceWorkers:'block'});
  await context.route('**/*',async route=>{
   const u=new URL(route.request().url());
-  if(u.pathname==='/playback-status'&&statusStarted){const started=statusStarted;statusStarted=null;started();await new Promise(resolve=>releaseStatus=resolve);await route.fulfill({contentType:'application/json',body:'{"status":"upstream_rate_limited","retry_after":60}'});return}
+  if(u.pathname==='/pc-node/prepare/AAAAAAAAAAA'&&statusStarted){const started=statusStarted;statusStarted=null;started();await new Promise(resolve=>releaseStatus=resolve);await route.fulfill({contentType:'application/json',body:'{"state":"pending"}'});return}
   if(u.pathname.startsWith('/fast-audio/')||u.pathname==='/download'){
    await route.fulfill({contentType:'audio/mp4',body:media,headers:{'Content-Length':String(media.length),'Accept-Ranges':'bytes','Access-Control-Allow-Origin':'*'}});return;
   }
@@ -74,8 +74,18 @@ try{
  await cycle('recovered origin retry source','#ipod-play-button');
  // A canceled recovery can finish AFTER a quick Pause/Play. Its late status
  // must not replace the successfully resumed player's state or source.
- const statusRequested=new Promise(resolve=>statusStarted=resolve);
- await page.evaluate(()=>{globalThis.oldRecovery=__pauseQA.recoverNativeAudio(qaTrack,{name:'NotSupportedError'})});await statusRequested;
+ let deadline;
+ const statusRequested=new Promise((resolve,reject)=>{
+  deadline=setTimeout(()=>reject(Error('No pending recovery request within 10s')),10000);
+  statusStarted=resolve;
+ });
+ try{
+  await page.evaluate(()=>{
+   __pauseQA.audio.pause(); // Transport stall while user intent is still Play.
+   globalThis.oldRecovery=__pauseQA.recoverNativeAudio(qaTrack,{name:'NotSupportedError'});
+  });
+  await statusRequested;
+ }finally{clearTimeout(deadline)}
  const healthy=await snapshot();await page.evaluate(async()=>{__pauseQA.pause();await __pauseQA.play()});releaseStatus();await page.evaluate(()=>oldRecovery);
  assert.equal(await page.evaluate(()=>__pauseQA.state.audioState),'playing');assert.equal((await snapshot()).writes,healthy.writes);assert.equal((await snapshot()).src,healthy.src);
  results.push({name:'stale recovery after quick Pause/Play',passed:true});

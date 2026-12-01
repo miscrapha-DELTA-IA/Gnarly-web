@@ -371,3 +371,24 @@ test('RC2 applies combined controls atomically and reaches new tape speed within
  }
  assert.equal(t.duration,2);
 });
+
+test('original bypasses muted stem gains and meters on the same clock in tape and WSOLA',()=>{
+ const sr=16000,n=sr;
+ for(const mode of ['tape','stretch']){
+  const t=new PCMTransport(sr);
+  t.beginStream({sourceRate:sr,totalFrames:n,channelCount:8,layout:'stems',capacitySeconds:1},buildSincTable(sr,sr));
+  for(const kind of STEM_ORDER)t.setStemLevel(kind,0);
+  const source=Float32Array.from({length:n/2},(_,i)=>.15*Math.sin(2*Math.PI*250*i/sr));
+  const silence=new Float32Array(source.length);
+  const channels=[source,source,...Array(6).fill(silence)];
+  t.appendPCM(t.streamEpoch,0,channels,new Uint8Array(source.length));
+  t.appendPCM(t.streamEpoch,n/2,channels,new Uint8Array(source.length).fill(255));
+  t.setPitchMode(mode);t.play();
+  const l=new Float32Array(n),r=new Float32Array(n);
+  t.render([l,r]);
+  assert.ok(l.subarray(sr/8,sr/4).some(x=>Math.abs(x)>.08));
+  assert.ok(l.subarray(3*sr/4).every(x=>Math.abs(x)<1e-6));
+  assert.deepEqual(l,r);assert.equal(t.currentTime,1);
+  assert.ok(t.stemMeter.every(x=>x===0));
+ }
+});
