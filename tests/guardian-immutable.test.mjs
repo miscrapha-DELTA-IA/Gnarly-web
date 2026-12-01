@@ -81,3 +81,24 @@ test('a publication for 72–81 s that arrives at 82.92 s cannot replace committ
   epoch++;pos=0;stop.abort();const next=await read();assert.ok(next.blend.every(x=>!x));
  }finally{stop.abort();release.resolve();globalThis.OfflineAudioContext=nativeDecoder}
 });
+
+test('rapid track replacement ignores replies from the previous recording and request',async()=>{
+ let request={},replies=0,files=0,admitted=0;
+ const stop=new AbortController(), buffers=new Map();
+ const dir={async getFileHandle(name){return {async getFile(){
+  if(name==='request.json')return new Blob([JSON.stringify(request)]);
+  if(name==='guardian.json')return new Blob([JSON.stringify({protocol:1,delivery:2,time:Date.now()/1000})]);
+  if(name==='reply.json'){
+   const i=++replies;
+   return new Blob([JSON.stringify({id:i===1?'old':request.id,hash:i===2?'f'.repeat(64):hash,
+    delivery:2,model,state:'processing',frames:396900,segments:[meta(0,'a')]})]);
+  }
+  assert.ok(replies>=3);files++;return new Blob([Uint8Array.of(1)]);
+ },async createWritable(){return {async write(data){request=JSON.parse(data)},async close(){}}}}}};
+ const player={buffers,index:0,timing:{epoch:1},clock:{paused:false},async add(){
+  admitted++;buffers.set(0,true);stop.abort();
+ }};
+ await connectGuardian({dir,sourceHash:hash,source:new Blob(['replacement']),player,signal:stop.signal,onStatus(){}})
+  .catch(e=>{if(e.name!=='AbortError')throw e});
+ assert.equal(files,4);assert.equal(admitted,1);assert.deepEqual(request,{});
+});
