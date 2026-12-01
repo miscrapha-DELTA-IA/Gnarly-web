@@ -45,3 +45,39 @@ test('delayed immutable publications survive contention, reordered generations, 
  }finally{stop.abort();gate.resolve();await running.catch(e=>{if(e.name!=='AbortError')throw e});delete globalThis.gnarlyGuardianTrace}
  assert.deepEqual(request,{});assert.equal(buffers.size,1);
 });
+
+test('a publication for 72–81 s that arrives at 82.92 s cannot replace committed original PCM',async()=>{
+ const {liveGuardianReader}=await import('../lib/audio-v2/live-guardian.js');
+ const source=new Blob(['fixture']),identity=await crypto.subtle.digest('SHA-256',await source.arrayBuffer());
+ const hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('');
+ const sha=hex(identity),bytes=Uint8Array.of(1),digest=hex(await crypto.subtle.digest('SHA-256',bytes));
+ const step=396900,total=step*12,samples=new Float32Array(step).fill(.125);
+ let pos=74,epoch=1,request={},current=8,locked=true;
+ const started=Promise.withResolvers(),release=Promise.withResolvers();
+ const nativeDecoder=globalThis.OfflineAudioContext;
+ globalThis.OfflineAudioContext=class {async decodeAudioData(){return {sampleRate:44100,length:step,numberOfChannels:2,getChannelData:()=>samples}}};
+ const publication=i=>({...meta(i,i===8?'c':'d'),sourceHash:sha,start:i*step,
+  scale:1,sha:Object.fromEntries(['vocals','drums','bass','other'].map(k=>[k,digest]))});
+ const dir={async getFileHandle(name){return {async getFile(){
+  if(name==='guardian.json')return new Blob([JSON.stringify({protocol:1,delivery:2,time:Date.now()/1000})]);
+  if(name==='request.json')return new Blob([JSON.stringify(request)]);
+  if(name==='reply.json')return new Blob([JSON.stringify({...request,delivery:2,model,frames:total,segments:[publication(current)],state:'processing'})]);
+  if(locked){started.resolve();await release.promise}
+  return new Blob([bytes]);
+ },async createWritable(){return {async write(v){request=JSON.parse(v)},async close(){}}}}}};
+ const stop=new AbortController();
+ const reader=liveGuardianReader({dir,source,signal:stop.signal,onStatus(){},snapshot:()=>({position:pos,streamEpoch:epoch,playing:true}),
+  original:{channelCount:2,totalFrames:total,read:({frameCount})=>Array.from({length:2},()=>new Float32Array(frameCount).fill(.25))}});
+ const read=()=>reader.read({startFrame:Math.floor(pos*44100),frameCount:1000,epoch,signal:stop.signal});
+ try{
+  await Promise.race([started.promise,pause(3500)]);
+  assert.equal(locked,true);
+  const original=await read();assert.ok(original.blend.every(x=>!x));
+  pos=82.92;current=9;locked=false;release.resolve();
+  let packet;
+  for(let tries=0;tries<150;tries++){packet=await read();if(packet.blend.includes(255))break;await pause(10)}
+  assert.equal(packet.channels.length,8);assert.ok(packet.blend.includes(255));assert.equal(packet.channels[6][700],.125);
+  assert.ok(original.channels[0].every(x=>x===.25));
+  epoch++;pos=0;stop.abort();const next=await read();assert.ok(next.blend.every(x=>!x));
+ }finally{stop.abort();release.resolve();globalThis.OfflineAudioContext=nativeDecoder}
+});
